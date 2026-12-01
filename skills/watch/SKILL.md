@@ -7,9 +7,8 @@ description: Manage the IDX watchlist used by the daily brief and /analysis. Com
 
 This is a thin wrapper around a command. Don't add analysis or commentary.
 
-Repo: `/Users/jonathansurya/Documents/GitHub/Bot IHSG news` (quote the path).
-Run commands like this:
-`cd "/Users/jonathansurya/Documents/GitHub/Bot IHSG news" && ~/.local/bin/uv run brief-watch <args>`
+Run commands like this (the launcher finds the repo by itself):
+`~/.local/bin/ihsg brief-watch <args>`
 
 ## Procedure
 

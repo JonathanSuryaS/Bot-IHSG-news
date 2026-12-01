@@ -66,7 +66,7 @@ Then type `/ihsg-brief` in the CLI or Telegram and read the output.
 hermes cron create "30 7 * * 1-5" "Write and deliver today's IHSG brief" \
   --skill ihsg-brief --name ihsg-morning \
   --timezone Asia/Jakarta \
-  --workdir "/Users/jonathansurya/Documents/GitHub/Bot IHSG news" \
+  --workdir "/Users/jonathansurya/Github/Bot IHSG news" \
   --deliver telegram
 
 hermes cron run ihsg-morning      # fire once now to test

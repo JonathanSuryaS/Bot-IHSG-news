@@ -62,10 +62,10 @@ uv sync                                           # create .venv
 uv run pytest                                     # run the tests
 ```
 
-Link the skills into Hermes:
+Connect the repo to Hermes (safe to re-run, e.g. after moving the repo):
 
 ```bash
-for s in skills/*; do ln -s "$PWD/$s" ~/.hermes/skills/$(basename "$s"); done
+./scripts/install.sh   # launcher ~/.local/bin/ihsg, skill links, cron scripts
 ```
 
 New to Hermes? Read [docs/how-hermes-works.md](docs/how-hermes-works.md), then follow [docs/build-plan.md](docs/build-plan.md).
@@ -84,6 +84,7 @@ New to Hermes? Read [docs/how-hermes-works.md](docs/how-hermes-works.md), then f
 | `brief-closing` | Build the closing report |
 | `brief-alerts check` | Print alerts, if any (run by cron every 15 min) |
 | `brief-watch` · `brief-alerts` | Edit the watchlist and alert settings |
+| `brief-health morning\|evening` | Warn on Telegram when a scheduled job didn't deliver (08:15 and 18:30) |
 | `brief-chart` · `brief-fundamental` · `brief-valuation` · `brief-dividend` · `brief-formula` | Back the matching Telegram commands |
 
 Run any of them with `uv run <command>`.

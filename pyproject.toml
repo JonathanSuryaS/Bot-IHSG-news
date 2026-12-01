@@ -29,6 +29,7 @@ brief-formula = "brief.formula:main"
 brief-chart = "brief.chart:main"
 brief-fundamental = "brief.fundamental:main"
 brief-valuation = "brief.valuation:main"
+brief-health = "brief.health:main"
 
 [build-system]
 requires = ["hatchling"]

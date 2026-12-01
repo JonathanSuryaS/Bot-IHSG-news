@@ -7,9 +7,8 @@ description: Explain a financial ratio (ROE, P/E, PBV, DER, ...) with its formul
 
 This is a thin wrapper around a command. Don't add analysis or commentary.
 
-Repo: `/Users/jonathansurya/Documents/GitHub/Bot IHSG news` (quote the path).
-Run it like this:
-`cd "/Users/jonathansurya/Documents/GitHub/Bot IHSG news" && ~/.local/bin/uv run -q brief-formula <args>`
+Run it like this (the launcher finds the repo by itself):
+`~/.local/bin/ihsg brief-formula <args>`
 
 ## Procedure
 

@@ -10,8 +10,6 @@ not wait for it. The script builds the data, has the analysis model (set in
 `config/llm.yaml`) write and number-check the report, and sends it to the
 user's Telegram on its own.
 
-Repo: `/Users/jonathansurya/Documents/GitHub/Bot IHSG news`.
-
 ## Procedure
 
 1. Read the command. Format: `/analysis <period> <stock>`
@@ -32,7 +30,7 @@ Repo: `/Users/jonathansurya/Documents/GitHub/Bot IHSG news`.
    double quotes around STOCK. It returns immediately:
 
    ```
-   cd "/Users/jonathansurya/Documents/GitHub/Bot IHSG news" && nohup ~/.local/bin/uv run -q brief-report analysis PERIOD "STOCK" --send >> data/report.log 2>&1 &
+   nohup ~/.local/bin/ihsg brief-report analysis PERIOD "STOCK" --send >> "$(~/.local/bin/ihsg --repo)/data/report.log" 2>&1 &
    ```
 
 3. Reply exactly (fill in mingguan/bulanan and the stock as typed):

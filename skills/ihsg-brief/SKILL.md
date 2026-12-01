@@ -11,11 +11,13 @@ add selection and one-line explanations, never new facts.
 
 ## Where things are
 
-- Repo: `/Users/jonathansurya/Documents/GitHub/Bot IHSG news` (the path has
-  spaces, so always quote it).
-- Run project commands exactly like this, from the repo:
-  `cd "/Users/jonathansurya/Documents/GitHub/Bot IHSG news" && ~/.local/bin/uv run <command>`
-- Data: `data/latest.json`. Draft: `data/brief-draft.txt` (both inside the repo).
+- Run project commands exactly like this (the launcher runs them inside the
+  repo, wherever it is): `~/.local/bin/ihsg <command>`
+- Repo path: run `~/.local/bin/ihsg --repo` once at the start. The path may
+  contain spaces, so always quote it.
+- Data: `<repo>/data/latest.json`. Draft: write it to `<repo>/data/brief-draft.txt`.
+  Commands run inside the repo, so their arguments can stay relative
+  (`data/brief-draft.txt`).
 
 ## Procedure
 

@@ -1,0 +1,13 @@
+#!/bin/bash
+# Run a project command from the repo, wherever the repo lives.
+#   ihsg brief-chart BBRI --send   runs `uv run -q brief-chart BBRI --send` inside the repo
+#   ihsg --repo                    prints the repo path
+# scripts/install.sh links this file to ~/.local/bin/ihsg, so skills and cron
+# scripts never need to know where the repo is.
+REPO="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)" || exit 2
+if [ "$1" = "--repo" ]; then
+  echo "$REPO"
+  exit 0
+fi
+cd "$REPO" || exit 2
+exec "$HOME/.local/bin/uv" run -q "$@"

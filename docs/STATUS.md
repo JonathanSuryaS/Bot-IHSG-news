@@ -46,6 +46,11 @@ To change a model:
 
 ## If something breaks
 
+The bot warns you itself: `ihsg-health-morning` (08:15) and `ihsg-health-evening`
+(18:30) send "⚠️ Cek sistem" when the brief, closing report or alerts didn't go out.
+After moving the repo, run `./scripts/install.sh` again.
+
+
 - Bot silent: `hermes gateway status`, then `tail -30 ~/.hermes/logs/gateway.log`
 - "No fresh data today": run `uv run brief-check-day` and `uv run brief-fetch` in the repo
 - Analysis failed: `tail -20 data/report.log`

@@ -7,9 +7,8 @@ description: Dividend history, trend and yield for an IDX stock, optionally yiel
 
 This is a thin wrapper around a command. Don't add analysis or commentary.
 
-Repo: `/Users/jonathansurya/Documents/GitHub/Bot IHSG news` (quote the path).
-Run it like this:
-`cd "/Users/jonathansurya/Documents/GitHub/Bot IHSG news" && ~/.local/bin/uv run -q brief-dividend <args>`
+Run it like this (the launcher finds the repo by itself):
+`~/.local/bin/ihsg brief-dividend <args>`
 
 ## Procedure
 

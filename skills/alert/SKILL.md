@@ -9,9 +9,8 @@ This is a thin wrapper around a command. Don't add analysis or commentary.
 The alerts themselves are sent automatically by a separate no-LLM job every
 15 minutes during market hours. This skill only changes the settings.
 
-Repo: `/Users/jonathansurya/Documents/GitHub/Bot IHSG news` (quote the path).
-Run commands like this:
-`cd "/Users/jonathansurya/Documents/GitHub/Bot IHSG news" && ~/.local/bin/uv run brief-alerts <args>`
+Run commands like this (the launcher finds the repo by itself):
+`~/.local/bin/ihsg brief-alerts <args>`
 
 ## Procedure
 
