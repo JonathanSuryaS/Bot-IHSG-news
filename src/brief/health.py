@@ -99,7 +99,7 @@ def check_alerts(runs: list[dict]) -> str | None:
 def warnings_for(mode: str, day: date, read_runs) -> list[str]:
     """`read_runs(job_name)` returns that job's runs for `day`."""
     if mode == "morning":
-        problems = [check_report(read_runs(MORNING_JOB), "Brief pagi", "`hermes cron runs`",
+        problems = [check_report(read_runs(MORNING_JOB), "Brief pagi", "~/.hermes/logs/ihsg-morning.log",
                                  " Ketik /ihsg-brief untuk kirim ulang.")]
     else:
         problems = [

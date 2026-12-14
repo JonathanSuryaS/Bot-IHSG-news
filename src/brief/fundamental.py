@@ -31,6 +31,20 @@ ROWS = {
     "shares": ["Ordinary Shares Number", "Share Issued"],
 }
 
+# How money is shown, by the currency of the financial statements. Many IDX
+# miners and petrochemical groups (ADRO, MEDC, INCO, TPIA, ...) report in USD.
+UNITS = {
+    "IDR": {"scale": 1e12, "label": "Rp triliun", "dec": 1,
+            "eps_mult": 1, "eps_label": "EPS (Rp)", "eps_dec": 0},
+    "USD": {"scale": 1e6, "label": "US$ juta", "dec": 0,
+            "eps_mult": 100, "eps_label": "EPS (sen US$)", "eps_dec": 2},
+}
+
+
+def units(currency: str) -> dict:
+    return UNITS.get(currency) or {"scale": 1e6, "label": f"{currency} juta", "dec": 0,
+                                   "eps_mult": 1, "eps_label": f"EPS ({currency})", "eps_dec": 2}
+
 
 @dataclass
 class Fundamentals:
@@ -40,6 +54,7 @@ class Fundamentals:
     is_bank: bool
     years: list[int]
     data: dict[str, list[float | None]] = field(default_factory=dict)
+    currency: str = "IDR"  # currency of the statements (Yahoo's financialCurrency)
 
     def get(self, key: str) -> list[float | None]:
         return self.data.get(key, [None] * len(self.years))
@@ -53,7 +68,8 @@ def _val(x) -> float | None:
     return None if math.isnan(v) else v
 
 
-def from_frames(symbol: str, code: str, name: str, is_bank: bool, frames: list) -> Fundamentals:
+def from_frames(symbol: str, code: str, name: str, is_bank: bool, frames: list,
+                currency: str = "IDR") -> Fundamentals:
     """Build from yfinance DataFrames (rows = items, columns = year-end dates)."""
     cols = sorted({c for df in frames for c in df.columns})
     years = [c.year for c in cols]
@@ -68,7 +84,7 @@ def from_frames(symbol: str, code: str, name: str, is_bank: bool, frames: list) 
     keep = [i for i in range(len(years))
             if any(data.get(k, [None] * len(years))[i] is not None for k in ("revenue", "net_income"))]
     f = Fundamentals(symbol, code, name, is_bank, [years[i] for i in keep],
-                     {k: [v[i] for i in keep] for k, v in data.items()})
+                     {k: [v[i] for i in keep] for k, v in data.items()}, currency)
     derive(f)
     return f
 
@@ -89,7 +105,11 @@ def derive(f: Fundamentals) -> None:
                      for i in range(n)]
     paid = [abs(d) if d is not None else None for d in div]
     f.data["dividends"] = paid
-    f.data["payout"] = [_div(paid[i], ni[i]) for i in range(n)]
+    # A dividend paid in year t is shared out of year t-1's profit, so compare
+    # it with the previous year (the first year has nothing to compare with).
+    # Only when that previous year is really there (Yahoo can skip a year).
+    f.data["payout"] = [_div(paid[i], ni[i - 1]) if i > 0 and f.years[i - 1] == f.years[i] - 1
+                        else None for i in range(n)]
     f.data["dps"] = [_div(paid[i], shares[i]) for i in range(n)]
     if all(v is None for v in f.get("eps")):
         f.data["eps"] = [_div(ni[i], shares[i]) for i in range(n)]
@@ -120,21 +140,25 @@ def load(stock: str) -> Fundamentals:
     name = t["name"] if t.get("in_watchlist") else \
         _clean_company_name(info.get("longName") or code) or code
     is_bank = "bank" in (info.get("industry") or "").lower()
-    return from_frames(t["symbol"], code, name, is_bank, [df for df in frames if df is not None])
+    currency = (info.get("financialCurrency") or "IDR").upper()
+    return from_frames(t["symbol"], code, name, is_bank, [df for df in frames if df is not None],
+                       currency)
 
 
 # ---------- text ----------
 
-def _t(v):  # trillions
-    return "–" if v is None else fmt_id(v / 1e12, 1)
+def _money(currency: str):
+    u = units(currency)
+    return lambda v: "–" if v is None else fmt_id(v / u["scale"], u["dec"])
+
+
+def _eps(currency: str):
+    u = units(currency)
+    return lambda v: "–" if v is None else fmt_id(v * u["eps_mult"], u["eps_dec"])
 
 
 def _p(v):
     return "–" if v is None else fmt_id(v * 100, 1) + "%"
-
-
-def _rp(v):
-    return "–" if v is None else fmt_id(v, 0)
 
 
 def _x(v):
@@ -182,22 +206,27 @@ def summary_lines(f: Fundamentals) -> list[str]:
             neg = sum(1 for v in fcf if v < 0)
             out.append("Free cash flow selalu positif." if neg == 0 else
                        f"Free cash flow negatif di {neg} dari {len(fcf)} tahun.")
-    pay = [v for v in f.get("payout") if v is not None]
-    if pay and pay[-1] > 1:
-        out.append("Dividen tahun terakhir melebihi laba (payout >100%).")
+    pay = f.get("payout")
+    if f.years and pay and pay[-1] is not None and pay[-1] > 1:
+        y = f.years[-1]
+        out.append(f"Dividen yang dibayar {y} melebihi laba {y - 1} (payout >100%).")
     return out
 
 
 def render(f: Fundamentals) -> str:
+    u, _t = units(f.currency), _money(f.currency)
     lines = [f"📊 Fundamental {f.code} — {f.name}",
-             f"Laporan tahunan, Rp triliun kecuali disebut lain"
-             + (" · bank" if f.is_bank else ""),
-             "Tahun: " + " · ".join(str(y) for y in f.years), ""]
+             f"Laporan tahunan, {u['label']} kecuali disebut lain"
+             + (" · bank" if f.is_bank else "")]
+    if f.currency != "IDR":
+        lines.append(f"ℹ️ {f.code} melaporkan keuangannya dalam {f.currency}, "
+                     f"jadi angka di sini juga dalam {f.currency}.")
+    lines += ["Tahun: " + " · ".join(str(y) for y in f.years), ""]
     body = [
         _line("💵 Pendapatan", f.get("revenue"), _t, True),
         _line("💰 Laba bersih", f.get("net_income"), _t, True),
         _line("📐 Net margin", f.get("npm"), _p),
-        _line("🧾 EPS (Rp)", f.get("eps"), _rp, True),
+        _line(f"🧾 {u['eps_label']}", f.get("eps"), _eps(f.currency), True),
         "",
         _line("🏦 Ekuitas", f.get("equity"), _t, True),
         _line("📈 ROE", f.get("roe"), _p),
@@ -209,7 +238,8 @@ def render(f: Fundamentals) -> str:
                  _line("💧 Free cash flow", f.get("fcf"), _t)]
     body += ["", _line("💸 Dividen dibayar", f.get("dividends"), _t),
              _line("🧮 Payout ratio", f.get("payout"), _p),
-             "(dividen yang dibayar tahun ini biasanya dari laba tahun lalu)"
+             "(payout = dividen yang dibayar tahun itu ÷ laba tahun sebelumnya, "
+             "karena dividen dibagi dari laba tahun lalu)"
              if any(v is not None for v in f.get("dividends")) else None]
     lines += [b for b in body if b is not None]
     lines += ["", "🔎 Ringkasan"] + [f"• {s}" for s in summary_lines(f)]

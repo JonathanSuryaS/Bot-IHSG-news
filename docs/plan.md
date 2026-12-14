@@ -1,162 +1,237 @@
-# Build plan
+# Plan: from IHSG bot to an IDX quant lab
 
-Goal: every weekday at 07:30 WIB, a short Telegram brief covering IHSG, the
-watchlist, the news that matters and upcoming dividends. Information only,
-no buy/sell recommendations. No RAG for now. See
-[hermes-basics.md](hermes-basics.md) for how Hermes itself works.
+Written 14 Dec 2026. The bot is built and running (see
+[bot-build-log.md](bot-build-log.md) and [STATUS.md](STATUS.md)). This plan is
+about the next goal: **learning quantitative finance and financial engineering,
+using this repo and real IDX data as the practice ground.**
 
-## Who does what
-
-- **Python handles facts.** Prices, dates and news links are fetched by code,
-  which is predictable and testable (`src/brief/`).
-- **The LLM handles judgment.** It picks which news matters, explains movers
-  in one line and writes readable prose (`skills/ihsg-brief/SKILL.md`).
-- **Python checks the LLM.** `brief-verify` fails if any number in the brief
-  isn't in `data.json`.
-
-## What happens at 07:30
+## The idea in one picture
 
 ```
-07:30 WIB  gateway's scheduler fires the job
-   │
-   ├─ starts the agent with the "ihsg-brief" skill loaded
-   │
-   ├─ brief-check-day  → holiday/weekend: stop. config error: "No fresh data today"
-   ├─ brief-fetch      → yfinance + RSS → data/latest.json
-   │                     status not "ok": "No fresh data today"
-   ├─ agent reads the JSON and writes the draft   ← only creative step
-   ├─ brief-verify     → numbers not in data: fix, or give up after 2 tries
-   │
-   └─ the agent's final message is delivered to Telegram
+ ┌──────────────┐     ┌────────────────────┐     ┌─────────────────────┐
+ │  1. DATA     │ ──► │  2. RESEARCH       │ ──► │  3. BOT (delivery)  │
+ │  IDX prices, │     │  src/quant/ +      │     │  Telegram commands  │
+ │  financials, │     │  research/         │     │  show the results   │
+ │  bond yields │     │  notebooks         │     │  (/risiko, ...)     │
+ └──────────────┘     └────────────────────┘     └─────────────────────┘
+   clean & tested       where you learn          already built
 ```
 
-## Phases
+You already have layer 3 and half of layer 1. The plan adds layer 2. Each
+topic you learn ends as **a tested function in `src/quant/`, a short research
+note, and (when useful) a bot command**. That way you learn the theory, prove it
+works on real data, and build a portfolio that shows it.
 
-Each phase has a "done when" check, so you know when to move on.
+## Assumptions (tell me if any are wrong, the plan changes)
 
-### Phase 0: Install Hermes and get to know it
-- [x] Install (done 2026-11-25: v0.23.4, without browser/computer-use), then `source ~/.zshrc`
-- [ ] `hermes setup` → own API key
-- [ ] Chat with `hermes`: ask it to list this repo's files, try `/skills`,
-      and notice when it asks permission before running a command
+- About **8–10 hours a week**. The whole plan is ~7–9 months at that pace.
+- You're comfortable with Python. Math level is unknown, so Phase 0 includes a
+  short math check.
+- Goal is **learning + a portfolio for a quant/risk career**, not trading real
+  money with the results.
 
-**Done when:** it answers in the terminal and runs a command like `ls`.
+## Rules that don't change
 
-### Phase 1: Connect Telegram
-- [ ] Create the bot with @BotFather and get your user ID from @userinfobot
-- [ ] `hermes gateway setup` → Telegram, with `TELEGRAM_ALLOWED_USERS` set
-- [ ] `hermes gateway`, message the bot, then send `/sethome`
+1. **The bot stays educational.** No buy/sell signals, target prices or "this
+   strategy will make money" messages. Research results are shown as research.
+2. **Every formula gets a test** that checks it against a known textbook value
+   (e.g. a Black-Scholes price from Hull). Same discipline as `brief-verify`.
+3. **Honest backtests.** Out-of-sample testing, transaction costs included,
+   and every strategy variant you try is written down, including the failures.
+   Trying 50 ideas and reporting the best one is the #1 beginner mistake.
+4. **One phase at a time.** Each has a "done when" check. Don't skip ahead.
 
-**Done when:** the bot replies to you on Telegram.
+---
 
-### Phase 2: Fetcher (plain Python, no Hermes)
-- [x] uv + `.venv` (Python 3.12) via `uv sync`; `uv run pytest` passes
-- [x] Implement `src/brief/fetcher.py` (the schema is in its docstring)
-- [x] Test feeds: 11 work (4 market, 7 economy); Bisnis.com blocks bots (403)
-- [ ] Fill `config/idx_holidays_2026.yaml` from the official IDX calendar
-- [ ] Compare one day's numbers in `data/latest.json` against a real quote page
-- [ ] Known gap: Yahoo gives upcoming ex-dates but not amounts (shown as
-      "nilai belum diumumkan"); a KSEI/IDX source can fix this later
+## Phase 0: Fix the base and build the data store (2–3 weeks)
 
-**Done when:** `uv run brief-fetch` writes a `data/latest.json` whose numbers
-match a real quote page.
+Quant work is only as good as its data. You already found that the hard way
+(the USD bug), and that's lesson one.
 
-### Phase 3: Skill, run by hand
-- [ ] Make the skill visible to Hermes, using one of:
-  - `ln -s "$PWD/skills/ihsg-brief" ~/.hermes/skills/ihsg-brief`, or
-  - move it to `.hermes/skills/ihsg-brief/`, then run `hermes skills trust`
-- [ ] Run `/ihsg-brief` in the CLI, then on Telegram
+**Fix first (left over from the bot):**
 
-**Done when:** the brief looks right and `brief-verify` passes.
+- [x] USD-reporting companies show Rp0 in `/fundamental` and `/valuasi`
+  (ADRO, AADI, MEDC, INCO, AMMN, TPIA, BRPT, ITMG, ...)
+- [x] Payout ratio divides by the wrong year's profit
+- [x] Morning brief fails when the model stalls (failed on 30 Nov, 2 Dec, 11 Dec):
+  move it to a script with retries, like the closing report
 
-### Phase 4: Cron
-```bash
-hermes cron create "30 7 * * 1-5" "Write and deliver today's IHSG brief" \
-  --skill ihsg-brief --name ihsg-morning \
-  --timezone Asia/Jakarta --workdir "<repo path>" --deliver telegram
-hermes cron run ihsg-morning      # fire once now to test
+**Build:**
+
+- [ ] `src/quant/data.py`: download ~10 years of daily prices for the IDX80
+  list + IHSG into one local database (DuckDB or Parquet files)
+- [ ] A data-quality report: missing days, stock splits, suspensions, prices
+  that jump >35% in a day, stocks on the special monitoring board
+- [ ] Keep a list of **delisted** stocks too, even if Yahoo can't give their
+  prices. Testing only on today's survivors makes every strategy look better
+  than it is (survivorship bias)
+
+**Learn:** simple vs log returns, adjusted vs raw prices, corporate actions,
+why IDX data has gaps (auto-reject limits, suspensions, thin trading).
+
+**Math check:** you'll need probability and statistics (mean, variance,
+distributions, regression), linear algebra (matrices, covariance), and basic
+calculus. If any feel shaky, do the matching part of Khan Academy alongside
+Phase 1. No need to finish a whole course first.
+
+**Done when:** `uv run quant-data update` fills the database, and the quality
+report has no unexplained problems.
+
+---
+
+## Phase 1: Returns, risk and statistics (3–4 weeks)
+
+**Learn:** return distributions and fat tails, volatility (rolling, EWMA,
+GARCH), beta vs IHSG, Sharpe and Sortino ratios, maximum drawdown,
+Value-at-Risk and Expected Shortfall (historical, parametric, Monte Carlo).
+
+**Build:**
+
+- [ ] `src/quant/risk.py` with all of the above, each with a test
+- [ ] Research note: "How fat are IDX tails?" Compare IHSG and 5 stocks to a
+  normal distribution
+- [ ] VaR backtest: does your 99% VaR get broken about 1% of days? (Kupiec test)
+- [ ] Bot: `/risiko BBRI` shows volatility, beta, drawdown and VaR
+
+**Done when:** the VaR backtest passes for IHSG, or you can explain why it fails.
+
+---
+
+## Phase 2: Portfolio construction (3–4 weeks)
+
+**Learn:** mean-variance optimization and the efficient frontier, why sample
+covariance is noisy (and Ledoit-Wolf shrinkage), minimum-variance and risk
+parity portfolios, real-world constraints (IDX lot size of 100 shares, no
+short selling for most investors).
+
+**Build:**
+
+- [ ] `src/quant/portfolio.py`
+- [ ] Research note: compare equal-weight (1/N), minimum-variance and risk
+  parity on IDX80, **out of sample**, rebalanced monthly
+- [ ] Bot: `/portfolio` shows the risk breakdown of your watchlist (who
+  contributes most risk), never "buy these weights"
+
+**Done when:** the out-of-sample comparison is done, and you can explain why
+1/N is so hard to beat.
+
+---
+
+## Phase 3: Backtesting and factor investing (5–6 weeks)
+
+The biggest phase, and the core of quant equity work.
+
+**Learn:** how backtests lie (look-ahead bias, survivorship bias, overfitting),
+transaction costs on IDX (broker fees + 0.1% sales tax + spread), factors
+(momentum, value, quality, low volatility, size), information coefficient,
+cross-sectional regression, walk-forward testing.
+
+**Build:**
+
+- [ ] `src/quant/backtest.py`: a small, honest backtester. Lot sizes, costs,
+  only data available on that date, a log of every run
+- [ ] Factor library using your existing fundamentals code (PBV, ROE, earnings
+  yield)
+- [ ] Research note: **"Does momentum work on IDX?"** Then the same for value
+  and low-volatility. A "no" is a perfectly good result if it's honest
+
+**Done when:** one complete factor study with walk-forward results, costs and
+a list of everything you tried.
+
+---
+
+## Phase 4: Time series and statistical arbitrage (3–4 weeks)
+
+**Learn:** stationarity (ADF test), cointegration, mean reversion and its
+half-life (Ornstein-Uhlenbeck), pairs trading, regime changes.
+
+**Build:**
+
+- [ ] `src/quant/timeseries.py`
+- [ ] Research note: are the big banks (BBRI, BMRI, BBNI, BBCA) cointegrated,
+  and does it stay true over time?
+
+**Done when:** a pairs study run through your Phase 3 backtester, with costs.
+
+---
+
+## Phase 5: Financial engineering, derivatives and fixed income (6–8 weeks)
+
+This is "financial engineering" in the classic sense: pricing things.
+
+**Part A: derivatives**
+
+- **Learn:** no-arbitrage pricing, binomial trees, Black-Scholes and the
+  Greeks, implied volatility, Monte Carlo pricing, intro to stochastic calculus
+- **Build:** `src/quant/pricing.py`. Each pricer is tested against Hull's
+  textbook examples, and Monte Carlo must agree with Black-Scholes
+- IDX's derivatives market is small, so practice with textbook and US
+  examples. The math is the same everywhere
+
+**Part B: fixed income (very relevant in Indonesia)**
+
+- **Learn:** bond pricing, yield to maturity, duration and convexity, yield
+  curves, bootstrapping, Nelson-Siegel-Svensson curve fitting, interest rate
+  scenarios
+- **Build:** `src/quant/curves.py`. Fit the Indonesian government bond (SBN)
+  yield curve. Bot: `/obligasi` shows today's curve and how it moved
+- Bonus: USD/IDR forward rates from BI rate vs Fed rate (covered interest parity)
+
+**Done when:** the pricers pass their textbook tests, and the SBN curve is
+fitted daily by a scheduled job.
+
+---
+
+## Phase 6: Capstone (ongoing)
+
+Pick the direction that pulled you most, and do one deeper project that reads
+like a real research report. That's what goes on your CV and GitHub.
+
+| If you liked...    | Career direction                             | Capstone idea                                   |
+| ------------------ | -------------------------------------------- | ----------------------------------------------- |
+| Phases 1–2        | Risk / quant analyst (banks, asset managers) | Full risk system for a model IDX portfolio      |
+| Phase 3–4         | Quant researcher                             | Multi-factor model for IDX with a written paper |
+| Phase 5            | Derivatives / fixed income / structuring     | SBN curve model + bond portfolio risk           |
+| Building the tools | Quant developer                              | Make `src/quant/` a clean, documented library |
+
+**Cloud fits here.** Moving the data pipeline to AWS (scheduled download →
+S3 → database) is a real, useful project at this point, not just practice.
+The earlier AWS plan is still valid, just later.
+
+---
+
+## Reading list (start with the first two)
+
+| Book / course                                                                    | Use it for                                        |
+| -------------------------------------------------------------------------------- | ------------------------------------------------- |
+| Ruppert & Matteson, *Statistics and Data Analysis for Financial Engineering*   | Phases 1, 2, 4. The best single fit for this plan |
+| Hilpisch, *Python for Finance* (2nd ed.)                                       | Python side of everything                         |
+| Hull, *Options, Futures, and Other Derivatives*                                | Phase 5, and the source of your test values       |
+| López de Prado, *Advances in Financial Machine Learning* (ch. on backtesting) | Phase 3, how backtests lie                        |
+| MIT OCW 18.S096 *Topics in Mathematics with Applications in Finance* (free)    | Math refresher for all phases                     |
+| Shreve, *Stochastic Calculus for Finance I*                                    | Phase 5, if you go deep on derivatives            |
+
+## How the repo will change
+
 ```
-- [ ] `hermes gateway install` so the gateway restarts on its own
-- [ ] Keep the Mac awake at 07:30, e.g.
-      `sudo pmset repeat wakeorpoweron MTWRF 07:20:00`
-      (or move to a small always-on server later)
+src/brief/        bot code (stays as is)
+src/quant/        NEW: data, risk, portfolio, backtest, timeseries, pricing, curves
+research/         NEW: one numbered notebook per study, each ending in a written conclusion
+tests/            tests for both packages
+data/             + prices.duckdb (not in git)
+```
 
-**Done when:** a brief arrives without you doing anything.
+New libraries when needed (not all at once): pandas, numpy, scipy,
+statsmodels, arch, duckdb, jupyter.
 
-### Phase 4b: Move to the cloud (optional, after Phase 4 works locally)
-The gateway must run all the time for cron to fire, so the Mac-free option
-is an always-on machine.
+## Parked (not forgotten)
 
-| Option | Cost | Verdict |
-|---|---|---|
-| Small VPS (Hetzner / DigitalOcean / Vultr / Lightsail), 1–2 GB RAM, Singapore region | ~$4–6/mo | Recommended |
-| Oracle Cloud Always Free | $0 | Works; signup can be difficult and idle instances may be reclaimed |
-| Google Cloud e2-micro free tier | $0 | 1 GB RAM, US regions only; tight |
-| GitHub Actions / serverless | $0 | Doesn't fit: Hermes's gateway needs to run continuously |
+- **AWS / cloud:** Phase 6, for the data pipeline
+- **RAG over annual reports, web app:** after the capstone, if still interesting
+- **New bot features:** only the ones that come out of the phases above
 
-- [ ] Create the VPS and lock SSH to key-only login (no inbound ports needed)
-- [ ] `git clone`, install uv, `uv sync`
-- [ ] Run `uv run brief-fetch` there early: Yahoo may treat data-center IPs differently
-- [ ] Install Hermes, then run `hermes setup` and `hermes gateway setup` again
-      (re-enter keys; don't copy `.env` files around)
-- [ ] `sudo hermes gateway install --system` (starts on boot)
-- [ ] Recreate the skill and cron job (`--timezone Asia/Jakarta` already
-      makes the server's timezone irrelevant)
-- [ ] Stop the gateway on the Mac. One bot token = one running gateway,
-      otherwise you get duplicate briefs
+## Next 2 weeks
 
-**Done when:** a brief arrives with the Mac closed.
-
-### Phase 5: Tune for a week
-- [ ] Read each morning's brief and adjust the wording in `SKILL.md` only
-- [ ] Note any recurring `brief-verify` failures; they usually mean
-      `fetcher.py` needs another `display` field
-
-## Hard rules (also in SKILL.md)
-
-- Every number comes from `data.json`, never from the LLM, and `brief-verify` enforces it.
-- Fetch failure or stale data → send exactly "No fresh data today".
-- Skip IDX holidays and weekends.
-- No buy/sell/hold/target-price language.
-
-## On-demand analysis (`/analysis`)
-
-- [x] `brief-analyze --period week|month`: rolling 5 / 21 sessions, price
-      performance, valuation (P/E, PBV, trailing yield, ROE, earnings growth,
-      52-week range), news merged from saved daily snapshots, outlook
-      (ex-dividend 30 days, earnings 60 days)
-- [x] Skill `skills/analysis/SKILL.md`, linked into `~/.hermes/skills/finance/`
-- [ ] Test on Telegram: `/analysis weekly BBCA`, `/analysis monthly telkom`, `/analysis weekly BMRI`, `/analysis` (should show the format help)
-- [ ] News recap fills up over time: needs the daily brief to run so
-      `data/YYYY-MM-DD.json` snapshots exist (full week ~2 Dec, full month ~25 Dec)
-
-## Later (not now)
-
-- Keep the daily `data/YYYY-MM-DD.json` files. They're already saved and
-  could become a dataset.
-- RAG over IDX annual reports, then a full-stack app.
-
-## Watchlist, alerts, global markets (added 2026-11-25)
-
-- [x] 🌏 Global semalam in the 07:30 brief (`config/global.yaml`): Dow, S&P 500,
-      Nasdaq, Nikkei, Hang Seng, STI, USD/IDR, Brent, gold, CPO. Coal isn't on Yahoo.
-- [x] `/watch list | add | remove`: edits `config/watchlist.yaml` (max 15, codes validated)
-- [x] `/alert …`: per-stock thresholds, on/off, alert-only extra stocks (`config/alerts.yaml`)
-- [x] Cron `ihsg-alerts`: `*/15 9-16 * * 1-5` WIB, `--no-agent` script
-      `~/.hermes/scripts/ihsg-alerts.sh`, no LLM cost. Repeat alerts only when a
-      move reaches the next step (3% → 6%); volume once a day. Errors are logged
-      to `~/.hermes/logs/ihsg-alerts.log`, never sent.
-- [ ] Watch the first trading day of alerts; tune thresholds if too noisy/quiet
-
-## Model split (2026-11-25)
-
-| Task | Model | Set where |
-|---|---|---|
-| Everything typed in chat (`/watch`, `/alert`, `/ihsg-brief`, starting `/analysis`) | `hy4-flash:free` | `hermes config set model.default …` |
-| 07:30 brief (cron `ihsg-morning`) | `hy4-flash:free` | `hermes cron edit ihsg-morning --model …` |
-| `/analysis` report text | `deepseek-v4.1-flash` | `config/llm.yaml` → `models.analysis` |
-| Intraday alerts (cron `ihsg-alerts`) | none | — |
-
-Hermes has one default chat model and no per-skill model, so "serious" reports
-are written by `brief-report` calling the model directly, number-checked by
-`brief-verify` (with retries), and delivered by `hermes send`.
+1. Fix the three Phase 0 bugs (USD companies, payout ratio, morning brief)
+2. Build `quant-data update` and the data-quality report
+3. Get Ruppert & Matteson or Hilpisch and read the first chapters

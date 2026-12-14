@@ -33,7 +33,7 @@ def test_render_text():
     assert "2026: Rp209 (1x bayar, sejauh ini)" in out
     assert "belum diumumkan" in out
     assert "Per lot (100 lembar): Rp34.600" in out
-    assert "Payout ratio: 82%" in out
+    assert "Payout ratio 12 bulan: 82%" in out
     for bad in ("beli sekarang", "jual", "target"):
         assert bad not in out.lower().replace("jika beli di", "")
 

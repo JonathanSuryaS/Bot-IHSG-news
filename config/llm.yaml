@@ -12,5 +12,8 @@ base_url: https://router.nibie.app/v1
 models:
   analysis: deepseek-v4.1-flash-1017   # /analysis reports (uses the token package quota)
   closing: deepseek-v4.1-flash-1017    # 16:45 closing report
+  morning: deepseek-v4.1-flash-1017    # 07:30 morning brief
 max_output_tokens: 4000
-timeout_seconds: 180
+timeout_seconds: 150   # per try; a stalled model is cut off and retried
+attempts: 3            # tries per model call (timeouts, dropped connections, 429/5xx)
+deadline_seconds: 600  # hard limit for one whole report, all tries included

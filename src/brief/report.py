@@ -2,8 +2,16 @@
 
 Usage:
   brief-report analysis <weekly|monthly> <stock> [--send] [--print]
+  brief-report morning [--send] [--print]     # 07:30 brief; "Bursa libur hari ini."
+                                              # on holidays, "No fresh data today"
+                                              # when data is stale or unverifiable,
+                                              # a short failure notice (exit 1) if
+                                              # the model can't be reached
   brief-report closing [--send] [--print]     # after-market report; prints
                                               # nothing on non-trading days
+
+Model calls are retried (config/llm.yaml `attempts`) on timeouts, dropped
+connections and 429/5xx answers, so one slow reply doesn't kill a report.
 
 Why this exists: Hermes uses one default model for everything typed in chat.
 To keep cheap commands (/watch, /alert) on a free model while analysis runs
@@ -18,6 +26,7 @@ Errors are sent as a short message too, so the user is never left waiting.
 
 from __future__ import annotations
 
+import http.client
 import json
 import os
 import re
@@ -26,6 +35,7 @@ import sys
 import urllib.error
 import urllib.request
 from pathlib import Path
+from time import monotonic, sleep
 
 from brief import CONFIG_DIR, DATA_DIR, REPO_ROOT
 from brief.verify import unverified_numbers
@@ -37,10 +47,21 @@ PERIOD_WORDS = {"weekly": "week", "mingguan": "week", "week": "week",
                 "monthly": "month", "bulanan": "month", "month": "month"}
 MAX_RETRIES = 2
 MAX_CHARS = 3800  # Telegram's hard limit is 4096
+RETRY_HTTP_CODES = {408, 429, 500, 502, 503, 504, 520, 522, 524}  # worth another try
+RETRY_WAIT_SECONDS = 10
+MIN_CALL_SECONDS = 15  # don't start a model call with less time than this left
+NO_DATA = "No fresh data today"
+MARKET_CLOSED = "Bursa libur hari ini."
+MORNING_FAILED = ("⚠️ Brief pagi gagal dibuat (detail: ~/.hermes/logs/ihsg-morning.log). "
+                  "Ketik /ihsg-brief untuk coba lagi.")
 
 
 class ReportError(RuntimeError):
     """A problem worth telling the user about (in Indonesian)."""
+
+
+class VerifyError(ReportError):
+    """The model kept writing numbers that aren't in the data."""
 
 
 # ---------- config + key ----------
@@ -91,14 +112,32 @@ def chat(messages: list[dict], model: str, cfg: dict, key: str) -> str:
         headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json",
                  "User-Agent": "ihsg-brief/0.1 (+python)"},
     )
-    try:
-        with urllib.request.urlopen(req, timeout=cfg.get("timeout_seconds", 180)) as r:
-            data = json.loads(r.read())
-    except urllib.error.HTTPError as e:
-        detail = e.read().decode(errors="replace")[:200]
-        raise ReportError(f"model {model} menolak permintaan (HTTP {e.code}): {detail}") from e
-    except (urllib.error.URLError, TimeoutError) as e:
-        raise ReportError(f"model {model} tidak bisa dihubungi: {e}") from e
+    attempts = max(1, int(cfg.get("attempts", 3)))
+    deadline = cfg.get("_deadline")  # set by write_verified: one limit for the whole report
+    for attempt in range(1, attempts + 1):
+        timeout = cfg.get("timeout_seconds", 180)
+        if deadline is not None:
+            left = deadline - monotonic()
+            if left < MIN_CALL_SECONDS:
+                raise ReportError(f"model {model}: batas waktu laporan habis")
+            timeout = min(timeout, left)
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                data = json.loads(r.read())
+            break
+        except urllib.error.HTTPError as e:
+            detail = e.read().decode(errors="replace")[:200]
+            error = ReportError(f"model {model} menolak permintaan (HTTP {e.code}): {detail}")
+            if e.code not in RETRY_HTTP_CODES or attempt == attempts:
+                raise error from e
+        except (OSError, http.client.HTTPException, json.JSONDecodeError) as e:
+            # Timeouts, dropped connections (RemoteDisconnected), DNS hiccups,
+            # half-sent replies: usually gone on the next try.
+            if attempt == attempts:
+                raise ReportError(f"model {model} tidak bisa dihubungi setelah {attempts}x "
+                                  f"coba: {type(e).__name__}: {e}") from e
+        print(f"model {model}: attempt {attempt} failed, retrying", file=sys.stderr)
+        sleep(RETRY_WAIT_SECONDS * attempt)
     try:
         text = data["choices"][0]["message"]["content"] or ""
     except (KeyError, IndexError, TypeError) as e:
@@ -113,11 +152,17 @@ def strip_fences(text: str) -> str:
 
 
 def write_verified(system: str, user: str, data_text: str, model: str, cfg: dict, key: str,
-                   chat_fn=chat) -> str:
-    """Ask for the report; re-ask with the checker's findings until it passes."""
+                   chat_fn=None) -> str:
+    """Ask for the report; re-ask with the checker's findings until it passes.
+
+    `deadline_seconds` in config/llm.yaml caps the whole thing (all model tries
+    and number-check rewrites together), so a slow router can't stretch one
+    report to 20+ minutes."""
     messages = [{"role": "system", "content": system}, {"role": "user", "content": user}]
+    if cfg.get("deadline_seconds"):
+        cfg = {**cfg, "_deadline": monotonic() + float(cfg["deadline_seconds"])}
     for attempt in range(MAX_RETRIES + 1):
-        draft = chat_fn(messages, model, cfg, key)
+        draft = (chat_fn or chat)(messages, model, cfg, key)
         bad = unverified_numbers(draft, data_text)
         too_long = len(draft) > MAX_CHARS
         if not bad and not too_long and draft:
@@ -136,7 +181,7 @@ def write_verified(system: str, user: str, data_text: str, model: str, cfg: dict
             problems.append("The report was empty.")
         messages += [{"role": "assistant", "content": draft},
                      {"role": "user", "content": " ".join(problems) + " Rewrite the full report."}]
-    raise ReportError("laporan gagal lolos pengecekan angka")
+    raise VerifyError("laporan gagal lolos pengecekan angka")
 
 
 # ---------- reports ----------
@@ -185,6 +230,43 @@ def closing_report() -> str:
     return write_verified(system, user, data_text, model, cfg, api_key())
 
 
+def morning_report(fetch=None) -> str:
+    """The 07:30 brief. Same rules the old agent skill followed, now enforced by code:
+    holiday -> MARKET_CLOSED, stale or missing data -> NO_DATA, numbers checked."""
+    from brief import fetcher
+    from brief.holidays import HolidayConfigError, is_trading_day, load_holidays, today_wib
+
+    day = today_wib()
+    try:
+        trading, _ = is_trading_day(day, load_holidays(day.year))
+    except HolidayConfigError as e:
+        print(f"morning: holiday config error: {e}", file=sys.stderr)
+        return NO_DATA
+    if not trading:
+        return MARKET_CLOSED
+
+    try:
+        data = (fetch or fetcher.build)()
+    except Exception as e:  # same contract as brief-fetch: never a partial brief
+        print(f"morning: fetch failed: {type(e).__name__}: {e}", file=sys.stderr)
+        data = {"status": "error", "status_reason": f"{type(e).__name__}: {e}"}
+    path = fetcher.write(data)
+    if data.get("status") != "ok":
+        print(f"morning: {data.get('status')}: {data.get('status_reason')}", file=sys.stderr)
+        return NO_DATA
+
+    data_text = path.read_text()
+    cfg = load_llm_cfg()
+    model = cfg["models"].get("morning") or cfg["models"]["analysis"]
+    system = (PROMPTS_DIR / "morning.md").read_text()
+    user = f"Brief pagi, data penutupan {data['market_date']}.\n\nJSON:\n{data_text}"
+    try:
+        return write_verified(system, user, data_text, model, cfg, api_key())
+    except VerifyError as e:
+        print(f"morning: {e}; sending '{NO_DATA}'", file=sys.stderr)
+        return NO_DATA  # hard rule: never send unverified numbers
+
+
 # ---------- output ----------
 
 def send_telegram(text: str) -> None:
@@ -200,6 +282,21 @@ def main(argv: list[str] | None = None) -> int:
     send = "--send" in args
     show = "--print" in args or not send
     rest = [a for a in args if a not in ("--send", "--print")]
+    if rest == ["morning"]:
+        try:
+            text, ok = morning_report(), True
+        except ReportError as e:
+            # Details (often raw provider error text) go to the log, not the chat.
+            print(f"morning: {e}", file=sys.stderr)
+            text, ok = MORNING_FAILED, False
+        out_dir = Path(os.environ.get("BRIEF_DATA_DIR") or DATA_DIR)  # same as fetcher.write
+        out_dir.mkdir(parents=True, exist_ok=True)
+        (out_dir / "brief-draft.txt").write_text(text)
+        if send:
+            send_telegram(text)
+        if show:
+            print(text)
+        return 0 if ok else 1
     if rest == ["closing"]:
         try:
             text, ok = closing_report(), True
