@@ -109,12 +109,12 @@ docs/      status, plan and Hermes guides
 - [docs/STATUS.md](docs/STATUS.md): what works today, troubleshooting
 - [docs/how-hermes-works.md](docs/how-hermes-works.md): Hermes in plain words
 - [docs/hermes-basics.md](docs/hermes-basics.md): command cheat sheet
-- [docs/plan.md](docs/plan.md): build phases and roadmap
+- [docs/plan.md](docs/plan.md): where the project is going (quant finance learning plan)
+- [docs/bot-build-log.md](docs/bot-build-log.md): how the bot was built, phase by phase
 
 ## 🗺 Roadmap
 
 - [x] Morning brief, closing report, alerts
 - [x] Analysis, charts, fundamentals, valuation, dividends, formulas
-- [ ] Tune prompts after a week of real briefs
-- [ ] Move to a VPS
-- [ ] RAG over annual reports, web app
+- [ ] Next: turn the repo into an IDX quant lab (risk, portfolios, backtests,
+      derivatives, bond curves). See [docs/plan.md](docs/plan.md)

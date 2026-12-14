@@ -1,12 +1,12 @@
 # Status — 25 Nov 2026
 
-Short version. Details: [plan.md](plan.md), [hermes-basics.md](hermes-basics.md).
+Short version. Details: [bot-build-log.md](bot-build-log.md), [plan.md](plan.md) (direction), [hermes-basics.md](hermes-basics.md).
 
 ## What works
 
 | Feature | How you use it | Model |
 |---|---|---|
-| Morning brief | arrives by itself, weekdays 07:30 WIB | deepseek-v4.1-flash-1017 |
+| Morning brief | arrives by itself, weekdays 07:30 WIB (cron `ihsg-morning`, script, no agent loop); `/ihsg-brief` sends it now | deepseek-v4.1-flash-1017 via `config/llm.yaml` |
 | Closing report | arrives by itself, weekdays 16:45 WIB (cron `ihsg-closing`, no agent loop) | deepseek-v4.1-flash-1017 via `config/llm.yaml` |
 | Price alerts | arrive by themselves every 15 min in market hours, only when something moves | none (free) |
 | Stock analysis (+ chart image & 🕯 Teknikal section) | `/analysis weekly BBCA` · `/analysis monthly TLKM` | deepseek-v4.1-flash-1017 |
