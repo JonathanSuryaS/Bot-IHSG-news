@@ -16,3 +16,4 @@ models:
 max_output_tokens: 4000
 timeout_seconds: 150   # per try; a stalled model is cut off and retried
 attempts: 3            # tries per model call (timeouts, dropped connections, 429/5xx)
+deadline_seconds: 600  # hard limit for one whole report, all tries included

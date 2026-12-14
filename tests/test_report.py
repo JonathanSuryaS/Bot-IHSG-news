@@ -150,3 +150,33 @@ def test_morning_verified_draft_goes_out(trading_day, monkeypatch):
     monkeypatch.setattr(report, "api_key", lambda: "k")
     monkeypatch.setattr(report, "chat", lambda *a: "IHSG ditutup 7.123,45")
     assert report.morning_report(fetch=lambda: data) == "IHSG ditutup 7.123,45"
+
+
+def test_chat_stops_at_report_deadline(monkeypatch):
+    # Review finding: 3 tries x 150s x 3 rewrites could run ~24 minutes.
+    clock = iter([0.0, 0.0, 200.0, 200.0])
+    monkeypatch.setattr(report, "monotonic", lambda: next(clock))
+    monkeypatch.setattr(report, "sleep", lambda s: None)
+    opener = fake_urlopen(TimeoutError("slow"), ok_response())
+    monkeypatch.setattr(report.urllib.request, "urlopen", opener)
+    cfg = {**CFG, "deadline_seconds": 100}
+    with pytest.raises(ReportError, match="batas waktu"):
+        report.write_verified("sys", "user", "{}", "m", cfg, "k")
+    assert len(opener.calls) == 1  # no second try after the deadline
+
+
+def test_chat_timeout_shrinks_to_time_left(monkeypatch):
+    monkeypatch.setattr(report, "monotonic", lambda: 0.0)
+    opener = fake_urlopen(ok_response("ok"))
+    monkeypatch.setattr(report.urllib.request, "urlopen", opener)
+    assert report.chat([], "m", {**CFG, "timeout_seconds": 150, "_deadline": 40.0}, "k") == "ok"
+    assert opener.calls == [40.0]
+
+
+def test_morning_failure_message_hides_provider_details(trading_day, monkeypatch, capsys):
+    monkeypatch.setattr(report, "morning_report",
+                        lambda: (_ for _ in ()).throw(ReportError("HTTP 503: <html>boom</html>")))
+    assert report.main(["morning", "--print"]) == 1
+    out = capsys.readouterr()
+    assert out.out.strip() == report.MORNING_FAILED
+    assert "<html>" in out.err and "<html>" not in out.out

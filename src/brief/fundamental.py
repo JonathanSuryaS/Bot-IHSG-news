@@ -107,7 +107,9 @@ def derive(f: Fundamentals) -> None:
     f.data["dividends"] = paid
     # A dividend paid in year t is shared out of year t-1's profit, so compare
     # it with the previous year (the first year has nothing to compare with).
-    f.data["payout"] = [_div(paid[i], ni[i - 1]) if i > 0 else None for i in range(n)]
+    # Only when that previous year is really there (Yahoo can skip a year).
+    f.data["payout"] = [_div(paid[i], ni[i - 1]) if i > 0 and f.years[i - 1] == f.years[i] - 1
+                        else None for i in range(n)]
     f.data["dps"] = [_div(paid[i], shares[i]) for i in range(n)]
     if all(v is None for v in f.get("eps")):
         f.data["eps"] = [_div(ni[i], shares[i]) for i in range(n)]

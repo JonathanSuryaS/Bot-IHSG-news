@@ -100,3 +100,15 @@ def test_blume_beta():
     m = [100 * (1.01 ** k if k % 2 else 0.99 ** k) for k in range(60)]
     assert blume_beta(m, m) == pytest.approx(1.0)
     assert blume_beta([1.0] * 5, [1.0] * 5) is None
+
+
+def test_payout_skips_a_missing_year():
+    # Review finding: if Yahoo has no 2023 column, 2024's dividend must not be
+    # divided by 2022's profit.
+    cols = [pd.Timestamp(f"{y}-12-31") for y in (2025, 2024, 2022)]
+    IS = pd.DataFrame({c: {"Total Revenue": 100e12, "Net Income Common Stockholders": 10e12}
+                       for c in cols})
+    CF = pd.DataFrame({c: {"Cash Dividends Paid": -5e12} for c in cols})
+    f = from_frames("X.JK", "X", "X", False, [IS, CF])
+    assert f.years == [2022, 2024, 2025]
+    assert f.get("payout") == [None, None, pytest.approx(0.5)]

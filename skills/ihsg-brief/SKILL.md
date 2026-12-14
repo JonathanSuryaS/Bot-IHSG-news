@@ -5,16 +5,23 @@ description: Send the IHSG morning brief now (the same brief the 07:30 job sends
 
 # /ihsg-brief: send the morning brief now
 
-This is a thin wrapper around a command. Don't write the brief yourself and
-don't add commentary. The script checks the trading day, fetches the data,
-has the model in `config/llm.yaml` write the brief (with retries), checks
-every number, and sends the result to Telegram by itself. The rules
-(holidays, stale Yahoo data → `No fresh data today`, no recommendations)
-live in `src/brief/report.py` and `prompts/morning.md`.
+You only start a script. You do not write the brief yourself, and you do not
+wait for it. The script checks the trading day, fetches the data, has the
+model in `config/llm.yaml` write the brief (with retries, at most 10
+minutes), checks every number, and sends the result to Telegram by itself:
+the brief, `Bursa libur hari ini.`, `No fresh data today`, or a short
+failure notice. The rules live in `src/brief/report.py` and
+`prompts/morning.md`.
 
 ## Procedure
 
-1. Run this one command. It takes up to a few minutes:
-   `~/.local/bin/ihsg brief-report morning --send > /dev/null`
-2. Exit code 0 → reply exactly `📰 Brief pagi terkirim.`
-   Any other exit code → reply exactly `Gagal membuat brief pagi, coba lagi nanti.`
+1. Run this one terminal command. It returns immediately:
+
+   ```
+   nohup ~/.local/bin/ihsg brief-report morning --send > /dev/null 2>> ~/.hermes/logs/ihsg-morning.log &
+   ```
+
+2. Reply exactly: `⏳ Brief pagi sedang dibuat, dikirim dalam beberapa menit.`
+
+Don't add anything else. The brief, or a failure notice, arrives as a
+separate message.
