@@ -12,7 +12,7 @@ CFG = {"risk_free_pct": 6.5, "equity_risk_premium_pct": 7.0, "beta": "auto",
        "terminal_growth_pct": 5.0, "overrides": {}}
 
 
-def frames(bank=False):
+def frames(bank=False, currency="IDR"):
     cols = [pd.Timestamp(f"{y}-12-31") for y in (2025, 2024, 2023, 2022, 2021)]
     nan = float("nan")
     IS = pd.DataFrame({c: v for c, v in zip(cols, [
@@ -25,7 +25,41 @@ def frames(bank=False):
                            "Ordinary Shares Number": 100e9} for c in cols})
     CF = pd.DataFrame({c: {"Cash Flowsfromusedin Operating Activities Direct": 40e12,
                            "Capital Expenditure": -25e12, "Cash Dividends Paid": -15e12} for c in cols})
-    return from_frames("TEST.JK", "TEST", "Test Corp", bank, [IS, BS, CF])
+    return from_frames("TEST.JK", "TEST", "Test Corp", bank, [IS, BS, CF], currency)
+
+
+def usd_frames():
+    """A USD reporter like ADRO: same shape, amounts in dollars."""
+    cols = [pd.Timestamp(f"{y}-12-31") for y in (2025, 2024, 2023, 2022)]
+    IS = pd.DataFrame({c: {"Total Revenue": rev, "Net Income Common Stockholders": ni}
+                       for c, rev, ni in zip(cols, [5.3e9, 6.5e9, 6.5e9, 8.1e9],
+                                             [0.45e9, 1.9e9, 1.6e9, 2.5e9])})
+    BS = pd.DataFrame({c: {"Stockholders Equity": 6e9, "Ordinary Shares Number": 30e9} for c in cols})
+    CF = pd.DataFrame({c: {"Operating Cash Flow": 1.2e9, "Capital Expenditure": -0.6e9,
+                           "Cash Dividends Paid": -0.5e9} for c in cols})
+    return from_frames("ADRO.JK", "ADRO", "Test Coal", False, [IS, BS, CF], "USD")
+
+
+def test_usd_reporter_shown_in_usd_not_rp_zero():
+    text = render_fund(usd_frames())
+    assert "US$ juta" in text and "dalam USD" in text
+    assert "Pendapatan: 8.100 · 6.500 · 6.500 · 5.300" in text
+    assert "0,0 · 0,0" not in text
+
+
+def test_usd_reporter_valuation_converted_to_rupiah():
+    # FCF 0.6bn USD / 30bn shares = 0.02 USD/share; at Rp16.000/USD = Rp320/share.
+    i = build_inputs(usd_frames(), CFG, price=2470, beta_auto=0.8, ttm_div=260, fx=16000)
+    assert i.method == "dcf" and i.c0 == pytest.approx(320)
+    assert "USD" in i.fx_note and "16.000" in i.fx_note
+    assert build_inputs(frames(), CFG, price=2000, beta_auto=0.9, ttm_div=150).fx_note is None
+
+
+def test_payout_uses_previous_years_profit():
+    f = frames()  # dividends paid 15T every year; profit 16T, 18T, 19T, 20T (2022..2025)
+    assert f.get("payout")[0] is None  # 2022 has no 2021 profit to compare with
+    assert f.get("payout")[-1] == pytest.approx(15 / 19)  # paid in 2025 / profit 2024
+    assert "laba tahun sebelumnya" in render_fund(f)
 
 
 def test_fundamentals_drop_empty_year_and_derive():

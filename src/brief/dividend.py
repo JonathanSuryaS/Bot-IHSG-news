@@ -78,7 +78,8 @@ def render(code: str, name: str, s: dict, payout_ratio: float | None,
         lines.append(f"🎯 Yield 12 bulan: {rp(s['ttm'])} ÷ harga {rp(s['price'])} "
                      f"= {fmt_id(s['yield_pct'], 2)}%")
     if payout_ratio is not None:
-        lines.append(f"🧮 Payout ratio: {fmt_id(payout_ratio * 100, 0)}% dari laba")
+        lines.append(f"🧮 Payout ratio 12 bulan: {fmt_id(payout_ratio * 100, 0)}% dari laba "
+                     "(dividen ÷ laba 12 bulan terakhir, data Yahoo)")
     lines.append("📅 Ex-date berikutnya: "
                  + (fmt_date_id(next_ex) if next_ex else "belum diumumkan"))
 

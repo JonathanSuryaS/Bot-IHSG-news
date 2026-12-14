@@ -18,7 +18,7 @@ from datetime import date, datetime, timedelta
 from . import CONFIG_DIR, DATA_DIR
 from .analysis import StockNotFound
 from .fetcher import WIB, fmt_id
-from .fundamental import Fundamentals, cagr
+from .fundamental import Fundamentals, cagr, units
 from .fundamental import load as load_fundamentals
 
 FOOTER = ("ℹ️ Model edukasi: hasilnya estimasi yang sepenuhnya bergantung pada asumsi, "
@@ -40,6 +40,7 @@ class Inputs:
     years: int
     price: float
     shares: float
+    fx_note: str | None = None  # set when the statements aren't in rupiah
 
     @property
     def r(self) -> float:
@@ -120,12 +121,20 @@ def last_price(symbol: str) -> float:
     return float(h["Close"].iloc[-1])
 
 
+def fx_symbol(currency: str) -> str:
+    """Yahoo symbol for 'rupiah per 1 unit of currency'."""
+    return "IDR=X" if currency == "USD" else f"{currency}IDR=X"
+
+
 def _clip(x: float, lo: float, hi: float) -> float:
     return max(lo, min(hi, x))
 
 
 def build_inputs(f: Fundamentals, cfg: dict, price: float, beta_auto: float | None,
-                 ttm_div: float) -> Inputs:
+                 ttm_div: float, fx: float = 1.0) -> Inputs:
+    """`fx` = rupiah per unit of the statement currency (1.0 for IDR statements).
+    The share price and Yahoo's dividend history are already in rupiah; amounts
+    from the financial statements are converted with `fx`."""
     ov = (cfg.get("overrides") or {}).get(f.code, {})
     shares = next((v for v in reversed(f.get("shares")) if v), None)
     if not shares:
@@ -139,11 +148,11 @@ def build_inputs(f: Fundamentals, cfg: dict, price: float, beta_auto: float | No
         method = "ddm"  # negative/unknown free cash flow: fall back to dividends
 
     if method == "ddm":
-        c0 = ttm_div or next((v for v in reversed(f.get("dps")) if v), 0.0)
+        c0 = ttm_div or next((v for v in reversed(f.get("dps")) if v), 0.0) * fx
         c0_label = "Dividen/saham 12 bulan terakhir"
         g_hist, g_src = cagr(f.get("eps")), f"CAGR EPS {first}–{last}"
     else:
-        c0 = avg_fcf / shares
+        c0 = avg_fcf / shares * fx
         c0_label = f"Free cash flow/saham (rata-rata {len(fcf)} tahun)"
         g_hist, g_src = cagr(f.get("revenue")), f"CAGR pendapatan {first}–{last}"
     if not c0 or c0 <= 0:
@@ -166,9 +175,15 @@ def build_inputs(f: Fundamentals, cfg: dict, price: float, beta_auto: float | No
         beta = _clip(beta_auto, cfg["beta_min"], cfg["beta_max"])
         beta_label = "vs IHSG, 2 thn mingguan, Blume-adjusted"
 
+    fx_note = None
+    if f.currency != "IDR":
+        fx_note = (f"{f.code} melaporkan keuangan dalam {f.currency}. Angka laporan diubah ke "
+                   f"rupiah dengan kurs hari ini (Rp{fmt_id(fx, 0)} per {f.currency}), dan model "
+                   f"menganggap kurs tetap. Pertumbuhan dihitung dalam {f.currency}.")
     return Inputs(method, c0, c0_label, g1, g1_label, cfg["terminal_growth_pct"] / 100,
                   cfg["risk_free_pct"] / 100, beta, beta_label,
-                  cfg["equity_risk_premium_pct"] / 100, int(cfg["stage1_years"]), price, shares)
+                  cfg["equity_risk_premium_pct"] / 100, int(cfg["stage1_years"]), price, shares,
+                  fx_note)
 
 
 # ---------- text ----------
@@ -207,6 +222,8 @@ def render(f: Fundamentals, i: Inputs, res: dict, sens: dict, excel: bool) -> st
             f"r {pct(r)} → {fmt_id(x, 0) if x is not None else 'n/a'}" for r, x in zip(sens["r"], row)))
     if flat:
         lines.append(f"Rentang: {rp(min(flat))} – {rp(max(flat))}")
+    if i.fx_note:
+        lines += ["", f"💱 {i.fx_note}"]
     if i.method == "dcf":
         lines += ["", "ℹ️ FCF dari laporan konsolidasi (termasuk porsi anak usaha milik pihak lain), "
                   "jadi estimasi bisa terlalu tinggi untuk grup seperti ASII/TLKM."]
@@ -324,17 +341,22 @@ def write_excel(f: Fundamentals, i: Inputs, sens: dict, path) -> None:
         s.column_dimensions[get_column_letter(col)].width = 14
 
     h = wb.create_sheet("Historis")
-    h.cell(1, 1, "Rp (triliun kecuali disebut)").font = bold
+    u = units(f.currency)
+    big, big_fmt = u["scale"], "#,##0.0" if u["dec"] else "#,##0"
+    h.cell(1, 1, f"{u['label']} kecuali disebut").font = bold
     for j, y in enumerate(f.years):
         c = h.cell(1, j + 2, y)
         c.font, c.fill = bold, head
-    hist = [("Pendapatan", "revenue", 1e12, "#,##0.0"), ("Laba bersih", "net_income", 1e12, "#,##0.0"),
-            ("EPS (Rp)", "eps", 1, "#,##0"), ("Ekuitas", "equity", 1e12, "#,##0.0"),
+    per_share = 1 / u["eps_mult"]  # e.g. show USD per share in US cents
+    ps_label = u["eps_label"].split("(")[1].rstrip(")")
+    hist = [("Pendapatan", "revenue", big, big_fmt), ("Laba bersih", "net_income", big, big_fmt),
+            (u["eps_label"], "eps", per_share, "#,##0.00"), ("Ekuitas", "equity", big, big_fmt),
             ("ROE", "roe", 1, pct_fmt), ("Net margin", "npm", 1, pct_fmt),
-            ("Utang", "debt", 1e12, "#,##0.0"), ("Arus kas operasi", "ocf", 1e12, "#,##0.0"),
-            ("Capex", "capex", 1e12, "#,##0.0"), ("Free cash flow", "fcf", 1e12, "#,##0.0"),
-            ("Dividen dibayar", "dividends", 1e12, "#,##0.0"), ("Payout ratio", "payout", 1, pct_fmt),
-            ("Dividen/saham (Rp)", "dps", 1, "#,##0.0")]
+            ("Utang", "debt", big, big_fmt), ("Arus kas operasi", "ocf", big, big_fmt),
+            ("Capex", "capex", big, big_fmt), ("Free cash flow", "fcf", big, big_fmt),
+            ("Dividen dibayar", "dividends", big, big_fmt),
+            ("Payout ratio (÷ laba tahun sebelumnya)", "payout", 1, pct_fmt),
+            (f"Dividen/saham ({ps_label})", "dps", per_share, "#,##0.00")]
     row = 2
     for label, key, div, fmt in hist:
         vals = f.get(key)
@@ -385,7 +407,8 @@ def run(stock: str, excel: bool = True, now: datetime | None = None) -> tuple[st
         beta = market_beta(f.symbol)
     except Exception:
         beta = None
-    i = build_inputs(f, cfg, price, beta, ttm_dividend(f.symbol, now.date()))
+    fx = 1.0 if f.currency == "IDR" else last_price(fx_symbol(f.currency))
+    i = build_inputs(f, cfg, price, beta, ttm_dividend(f.symbol, now.date()), fx)
     res = two_stage(i.c0, i.g1, i.gt, i.r, i.years)
     if res is None:
         raise StockNotFound("cost of equity harus lebih besar dari pertumbuhan terminal (cek config/valuation.yaml)")
