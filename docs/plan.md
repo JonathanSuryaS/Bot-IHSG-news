@@ -5,6 +5,8 @@ Written 14 Dec 2026. The bot is built and running (see
 about the next goal: **learning quantitative finance and financial engineering,
 using this repo and real IDX data as the practice ground.**
 
+New to a term (IDX80, liquidity, drawdown, VaR, ...)? See [glossary.md](glossary.md).
+
 ## The idea in one picture
 
 ```
@@ -66,7 +68,7 @@ Quant work is only as good as its data. You already found that the hard way
   prices. Testing only on today's survivors makes every strategy look better
   than it is (survivorship bias)
 
-**Learn:** simple vs log returns, adjusted vs raw prices, corporate actions,
+**Learn:** ([glossary](glossary.md) sections 1–3 and 6) simple vs log returns, adjusted vs raw prices, corporate actions,
 why IDX data has gaps (auto-reject limits, suspensions, thin trading).
 
 **Math check:** you'll need probability and statistics (mean, variance,

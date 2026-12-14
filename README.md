@@ -111,6 +111,7 @@ docs/      status, plan and Hermes guides
 - [docs/hermes-basics.md](docs/hermes-basics.md): command cheat sheet
 - [docs/plan.md](docs/plan.md): where the project is going (quant finance learning plan)
 - [docs/bot-build-log.md](docs/bot-build-log.md): how the bot was built, phase by phase
+- [docs/glossary.md](docs/glossary.md): market and finance terms in plain words (IDX80, liquidity, VaR, ...)
 
 ## 🗺 Roadmap
 
