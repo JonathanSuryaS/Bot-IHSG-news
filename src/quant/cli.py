@@ -1,9 +1,10 @@
 """`quant-data`: manage the quant database.
 
-    uv run quant-data init      # create / upgrade the tables (safe to re-run)
-    uv run quant-data tables    # list tables and row counts
+    uv run quant-data init           # create / upgrade the tables (safe to re-run)
+    uv run quant-data tables         # list tables and row counts
+    uv run quant-data load-universe  # save the IDX80 list from config/universe.yaml
 
-Coming next (docs/plan.md, Phase 0): `load-universe`, `update`, `check`.
+Coming next (docs/plan.md, Phase 0): `update`, `check`.
 """
 
 from __future__ import annotations
