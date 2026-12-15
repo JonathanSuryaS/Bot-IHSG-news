@@ -1,0 +1,42 @@
+# Stock universe for the quant database and research (Phase 0 of docs/plan.md).
+# "Universe" = the list of stocks a study is allowed to use (docs/glossary.md).
+#
+# We start with IDX80: the 80 stocks IDX picks for high liquidity and large
+# market cap. IDX reviews the list twice a year, so update `members` when a
+# new period starts and move the stocks that left into `former_members`.
+# Yahoo symbol = code + ".JK" (BBRI -> BBRI.JK).
+
+benchmark: ^JKSE   # IHSG
+
+index: IDX80
+period: {start: 2026-11-02, end: 2027-01-29}
+# IDX changed the list mid-period (incidental review, 18 Nov). `members` below
+# is the list after that change, so it is exactly right from this date on.
+current_list_since: 2026-11-18
+checked: 2026-12-15
+sources:
+  - "BEI Peng-00204/BEI.POP/10-2026 (evaluasi mayor, berlaku 2 Nov 2026)"
+  - "BEI Peng-00218/BEI.POP/11-2026 (evaluasi insidental, berlaku 18 Nov 2026)"
+  - "Full list as published at https://www.kontan.co.id/indeks-idx80 (idx.co.id blocks automated downloads)"
+
+members:   # 80 codes, alphabetical
+  [
+    AADI, AALI, ACES, ADMR, ADRO, AKRA, AMMN, AMRT, ANTM, ARTO,
+    ASII, BBCA, BBNI, BBRI, BBTN, BFIN, BKSL, BMRI, BRMS, BRPT,
+    BSDE, BUKA, BUMI, CBDK, CMRY, CPIN, CTRA, DEWA, DKFT, DSNG,
+    ELSA, EMTK, ENRG, ERAA, ESSA, EXCL, GGRM, GOTO, HRTA, HRUM,
+    ICBP, IMPC, INCO, INDF, INDY, INKP, ISAT, ITMG, JPFA, JSMR,
+    KIJA, KLBF, KPIG, LSIP, MAPA, MBMA, MDKA, MEDC, MYOR, NICL,
+    PGAS, PNLF, PTBA, PTRO, PWON, RAJA, RATU, RMKE, SCMA, SMDR,
+    SMGR, SSIA, TAPG, TINS, TLKM, TOWR, TPIA, UNTR, UNVR, WIFI,
+  ]
+
+# Stocks that left IDX80. Keep them: research that only uses today's members
+# suffers from survivorship bias (docs/glossary.md, section 8).
+former_members:
+  - {codes: [CUAN, HEAL, MIKA, SMRA], left: 2026-11-02, note: "evaluasi mayor Okt 2026"}
+  - {codes: [MAPI, NCKL, PGEO, TKIM], left: 2026-11-18, note: "evaluasi insidental Nov 2026; TKIM masuk 2 Nov, keluar 18 Nov"}
+
+# Companies removed from the exchange entirely. Yahoo often drops their price
+# history, so list them here as we find them, even without data.
+delisted: []
