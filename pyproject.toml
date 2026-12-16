@@ -32,6 +32,7 @@ brief-chart = "brief.chart:main"
 brief-fundamental = "brief.fundamental:main"
 brief-valuation = "brief.valuation:main"
 brief-health = "brief.health:main"
+brief-risiko = "brief.risiko:main"
 quant-data = "quant.cli:main"
 quant-risk = "quant.risk:main"
 

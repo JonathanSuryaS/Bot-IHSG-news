@@ -208,6 +208,99 @@ def var_monte_carlo(returns: pd.Series, level: float = 0.95,
     return var_historical(simulate_days(returns, days, seed), level)
 
 
+# ---------- everything for one stock, calculated once ----------
+# quant-risk (terminal, English) and /risiko (Telegram, Indonesian, src/brief/risiko.py)
+# both print a RiskReport, so the math lives in one place.
+
+LEVELS = (0.95, 0.99)
+
+
+class UnknownCode(LookupError):
+    """No (or too few) prices for this code in prices_clean."""
+
+
+@dataclass
+class RiskReport:
+    code: str
+    years: int
+    start: pd.Timestamp            # first and last price in the period
+    end: pd.Timestamp
+    days: int                      # one-day returns used
+    dropped: int                   # returns skipped (they span a missing/flagged price)
+    day_vol: float
+    year_vol: float
+    bench_vol: float               # IHSG's yearly volatility, same period
+    rolling_now: float | None      # last 60 days, per year
+    rolling_min: float | None
+    rolling_max: float | None
+    dd: Drawdown
+    beta: float | None             # None for IHSG itself
+    corr: float | None
+    var: dict[float, float]        # level -> loss, real history
+    es: dict[float, float]
+    var_bell: dict[float, float]   # bell curve (parametric)
+    es_bell: dict[float, float]
+    var_mc: dict[float, float]     # Monte Carlo (bell-curve days)
+    es_mc: dict[float, float]
+    rf_avg: float | None           # average BI rate per year over the days used
+    rf_since: pd.Timestamp | None  # set when the BI rate history starts later than the period
+    sharpe: float | None
+    sortino: float | None
+
+    @property
+    def is_benchmark(self) -> bool:
+        return self.code == BENCHMARK
+
+    @property
+    def fat_tail_ratio(self) -> float:
+        """Real ES 99% / bell-curve ES 99%: above ~1,2 the crashes are worse than a bell says."""
+        return self.es[0.99] / self.es_bell[0.99]
+
+
+def analyze(code: str, years: int = 5, engine=None) -> RiskReport:
+    from quant import db
+
+    code = code.upper()
+    engine = engine or db.engine()
+    prices, calendar = load_prices(code, years, engine)
+    if len(prices) < 2:
+        raise UnknownCode(code)
+    returns = daily_returns(prices, calendar)
+    day_vol, year_vol = volatility(returns)
+
+    bench_prices, _ = load_prices(BENCHMARK, years, engine)
+    _, bench_vol = volatility(daily_returns(bench_prices, calendar))
+    b, corr = (None, None) if code == BENCHMARK else \
+        beta(returns, daily_returns(bench_prices, calendar))
+
+    rolling = rolling_volatility(returns)
+    sim = simulate_days(returns)
+
+    rf = risk_free_daily(pd.DatetimeIndex(returns.index), load_bi_rate())
+    known = rf.dropna()
+    has_rf = len(known) > 1
+
+    return RiskReport(
+        code=code, years=years, start=prices.index[0], end=prices.index[-1],
+        days=len(returns), dropped=len(prices) - 1 - len(returns),
+        day_vol=day_vol, year_vol=year_vol, bench_vol=bench_vol,
+        rolling_now=float(rolling.iloc[-1]) if len(rolling) else None,
+        rolling_min=float(rolling.min()) if len(rolling) else None,
+        rolling_max=float(rolling.max()) if len(rolling) else None,
+        dd=drawdown(prices), beta=b, corr=corr,
+        var={lv: var_historical(returns, lv) for lv in LEVELS},
+        es={lv: expected_shortfall(returns, lv) for lv in LEVELS},
+        var_bell={lv: var_parametric(returns, lv) for lv in LEVELS},
+        es_bell={lv: es_parametric(returns, lv) for lv in LEVELS},
+        var_mc={lv: var_historical(sim, lv) for lv in LEVELS},
+        es_mc={lv: expected_shortfall(sim, lv) for lv in LEVELS},
+        rf_avg=float(known.mean() * TRADING_DAYS) if has_rf else None,
+        rf_since=known.index[0] if has_rf and len(known) < len(rf) else None,
+        sharpe=sharpe(returns, rf) if has_rf else None,
+        sortino=sortino(returns, rf) if has_rf else None,
+    )
+
+
 # ---------- command ----------
 
 USAGE = "usage: uv run quant-risk CODE [YEARS]   e.g. quant-risk BBRI   or   quant-risk BBRI 10"
@@ -263,56 +356,50 @@ def main(argv: list[str] | None = None) -> int:
         print(USAGE, file=sys.stderr)
         return 2
     code, years = args[0].upper(), int(args[1]) if len(args) == 2 else 5
-
-    from quant import db
-
-    engine = db.engine()
-    prices, calendar = load_prices(code, years, engine)
-    if len(prices) < 2:
+    try:
+        r = analyze(code, years)
+    except UnknownCode:
         print(f"no prices for {code} (run: uv run quant-data update {code})", file=sys.stderr)
         return 1
-    returns = daily_returns(prices, calendar)
-    dropped = len(prices) - 1 - len(returns)
-    day_vol, year_vol = volatility(returns)
+    print_report(r)
+    return 0
 
-    bench_prices, _ = load_prices(BENCHMARK, years, engine)
-    bench_returns = daily_returns(bench_prices, calendar)
-    _, bench_vol = volatility(bench_returns)
-    is_bench = code == BENCHMARK
 
-    print(f"{code} · last {years} years ({day(prices.index[0])} → {day(prices.index[-1])})"
-          f" · {num(len(returns), 0)} trading days")
-    if dropped:
-        print(f"  ({dropped} days skipped: their return would span a missing or flagged price)")
+def print_report(r: RiskReport) -> None:
+    """The terminal version (English)."""
+    code, years = r.code, r.years
+    print(f"{code} · last {years} years ({day(r.start)} → {day(r.end)})"
+          f" · {num(r.days, 0)} trading days")
+    if r.dropped:
+        print(f"  ({r.dropped} days skipped: their return would span a missing or flagged price)")
 
     print("\nHOW MUCH IT SWINGS")
-    row("Normal day", f"±{pct(day_vol, 2)}", f"≈ ±{rupiah(day_vol * INVEST)} on {rupiah(INVEST)}")
-    ratio = year_vol / bench_vol
-    if is_bench:
+    row("Normal day", f"±{pct(r.day_vol, 2)}", f"≈ ±{rupiah(r.day_vol * INVEST)} on {rupiah(INVEST)}")
+    ratio = r.year_vol / r.bench_vol
+    if r.is_benchmark:
         vs = "the market itself"
     elif ratio >= 1.1:
-        vs = f"{num(ratio)}× bumpier than {BENCHMARK} ({pct(bench_vol)})"
+        vs = f"{num(ratio)}× bumpier than {BENCHMARK} ({pct(r.bench_vol)})"
     elif ratio <= 0.9:
-        vs = f"calmer than {BENCHMARK} ({pct(bench_vol)})"
+        vs = f"calmer than {BENCHMARK} ({pct(r.bench_vol)})"
     else:
-        vs = f"about as bumpy as {BENCHMARK} ({pct(bench_vol)})"
-    row("Per year", pct(year_vol), vs)
-    rolling = rolling_volatility(returns)
-    if len(rolling):
-        now, now_ratio = rolling.iloc[-1], rolling.iloc[-1] / year_vol
+        vs = f"about as bumpy as {BENCHMARK} ({pct(r.bench_vol)})"
+    row("Per year", pct(r.year_vol), vs)
+    if r.rolling_now is not None:
+        now, now_ratio = r.rolling_now, r.rolling_now / r.year_vol
         if now_ratio >= 1.5:
             note = f"⚠ storm: {num(now_ratio)}× its normal swing"
         elif now_ratio <= 0.67:
             note = f"calm: {num(now_ratio)}× its normal swing"
         else:
             note = f"about normal ({num(now_ratio)}× its usual swing)"
-        if now >= 0.95 * rolling.max():
-            note += f", near its {years}-year high ({pct(rolling.max())})"
-        elif now <= 1.05 * rolling.min():
-            note += f", near its {years}-year low ({pct(rolling.min())})"
+        if now >= 0.95 * r.rolling_max:
+            note += f", near its {years}-year high ({pct(r.rolling_max)})"
+        elif now <= 1.05 * r.rolling_min:
+            note += f", near its {years}-year low ({pct(r.rolling_min)})"
         row(f"Last {ROLLING_DAYS} days", pct(now), note)
 
-    dd = drawdown(prices)
+    dd = r.dd
     print("\nWORST FALL")
     status = f"recovered {day(dd.recovered)}" if dd.recovered is not None else "not recovered"
     row("Max drawdown", pct(dd.depth), f"peak {day(dd.peak)} → bottom {day(dd.bottom)}, {status}")
@@ -324,41 +411,31 @@ def main(argv: list[str] | None = None) -> int:
     else:
         row("Below peak now", pct(0), "at its highest price of the period")
 
-    if not is_bench:
-        b, corr = beta(returns, bench_returns)
+    if not r.is_benchmark:
         print(f"\nLINK TO THE MARKET ({BENCHMARK})")
-        row("Beta", num(b, 2), f"{BENCHMARK} −10% → {code} about {pct(-0.1 * b)}")
-        row("Correlation", num(corr, 2), f"~{round(corr * corr * 100)}% of its daily moves are just \"the market moving\"")
+        row("Beta", num(r.beta, 2), f"{BENCHMARK} −10% → {code} about {pct(-0.1 * r.beta)}")
+        row("Correlation", num(r.corr, 2), f"~{round(r.corr * r.corr * 100)}% of its daily moves are just \"the market moving\"")
 
     print(f"\nA BAD DAY  (one day, on {rupiah(INVEST)}, from real history)")
     for level, label in ((0.95, "1 day in 20"), (0.99, "1 day in 100")):
-        v, es = var_historical(returns, level), expected_shortfall(returns, level)
+        v, es = r.var[level], r.es[level]
         row(label, pct(-v), f"lose at least {rupiah(v * INVEST)}   (VaR {level:.0%})")
         row("", pct(-es), f"on those days, average loss {rupiah(es * INVEST)}   (Expected Shortfall)")
-    sim = simulate_days(returns)
     print(f"  {'By method':<16}{'VaR 95%':>8}  {'VaR 99%':>8}  {'ES 99%':>8}")
-    for name, v95, v99, es99, note in (
-        ("  history", var_historical(returns), var_historical(returns, 0.99),
-         expected_shortfall(returns, 0.99), "the real days"),
-        ("  bell curve", var_parametric(returns), var_parametric(returns, 0.99),
-         es_parametric(returns, 0.99), "assumes no extreme days"),
-        ("  Monte Carlo", var_historical(sim), var_historical(sim, 0.99),
-         expected_shortfall(sim, 0.99), f"{num(MC_DAYS, 0)} simulated bell-curve days"),
+    for name, var, es, note in (
+        ("  history", r.var, r.es, "the real days"),
+        ("  bell curve", r.var_bell, r.es_bell, "assumes no extreme days"),
+        ("  Monte Carlo", r.var_mc, r.es_mc, f"{num(MC_DAYS, 0)} simulated bell-curve days"),
     ):
-        print(f"  {name:<16}{pct(-v95):>8}  {pct(-v99):>8}  {pct(-es99):>8}    {note}")
-    ratio = expected_shortfall(returns, 0.99) / es_parametric(returns, 0.99)
-    if ratio >= 1.2:
-        print(f"  ⚠ fat tails: its real worst days averaged {num(ratio)}× worse than a bell curve says")
+        print(f"  {name:<16}{pct(-var[0.95]):>8}  {pct(-var[0.99]):>8}  {pct(-es[0.99]):>8}    {note}")
+    if r.fat_tail_ratio >= 1.2:
+        print(f"  ⚠ fat tails: its real worst days averaged {num(r.fat_tail_ratio)}× worse than a bell curve says")
 
-    rf = risk_free_daily(pd.DatetimeIndex(returns.index), load_bi_rate())
-    known = rf.dropna()
-    if len(known) > 1:
-        since = "" if len(known) == len(rf) else f", from {day(known.index[0])} when our BI rate history starts"
-        print(f"\nWAS THE RISK WORTH IT?  (vs BI rate, avg {pct(known.mean() * TRADING_DAYS)} per year{since})")
-        sh, so = sharpe(returns, rf), sortino(returns, rf)
-        row("Sharpe", num(sh, 2), sharpe_verdict(sh))
-        row("Sortino", num(so, 2), sortino_note(sh, so))
-    return 0
+    if r.sharpe is not None:
+        since = "" if r.rf_since is None else f", from {day(r.rf_since)} when our BI rate history starts"
+        print(f"\nWAS THE RISK WORTH IT?  (vs BI rate, avg {pct(r.rf_avg)} per year{since})")
+        row("Sharpe", num(r.sharpe, 2), sharpe_verdict(r.sharpe))
+        row("Sortino", num(r.sortino, 2), sortino_note(r.sharpe, r.sortino))
 
 
 if __name__ == "__main__":
