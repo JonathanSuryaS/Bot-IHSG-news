@@ -3,7 +3,7 @@
     uv run quant-risk BBRI        # last 5 years
     uv run quant-risk BBRI 10     # last 10 years
 
-Step 1a: returns and volatility. Drawdown, beta, Sharpe, VaR come next.
+So far: returns, volatility (1a), drawdown and beta (1b). Sharpe and VaR come next.
 
 Two rules that every number here follows:
 - Prices come from prices_clean (bad days already left out), never raw prices.
@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import math
 import sys
+from dataclasses import dataclass
 
 import pandas as pd
 
@@ -75,6 +76,43 @@ def rolling_volatility(returns: pd.Series, days: int = ROLLING_DAYS) -> pd.Serie
     return (returns.rolling(days).std(ddof=1) * math.sqrt(TRADING_DAYS)).dropna()
 
 
+@dataclass
+class Drawdown:
+    depth: float                    # the deepest fall from a peak, e.g. -0.513 = -51.3%
+    peak: pd.Timestamp              # the top before that fall
+    bottom: pd.Timestamp            # the lowest point of that fall
+    recovered: pd.Timestamp | None  # first day back at or above the peak; None = not yet
+    current: float                  # how far below its highest price the stock is today
+
+
+def drawdown(prices: pd.Series) -> Drawdown:
+    """For each day: price / highest price so far - 1. The worst one is the
+    maximum drawdown. Gaps don't matter here: it compares price levels."""
+    highest_so_far = prices.cummax()           # running maximum
+    below_peak = prices / highest_so_far - 1   # 0 at a new high, negative below it
+    bottom = below_peak.idxmin()
+    peak = prices.loc[:bottom].idxmax()
+    later = prices.loc[bottom:].iloc[1:]
+    back = later[later >= prices[peak]]
+    depth = float(below_peak.min())
+    return Drawdown(depth, peak, bottom,
+                    back.index[0] if depth < 0 and len(back) else None,
+                    float(below_peak.iloc[-1]))
+
+
+def beta(stock_returns: pd.Series, market_returns: pd.Series) -> tuple[float, float]:
+    """(beta, correlation) against the market, on days where BOTH have a return.
+
+    beta = covariance(stock, market) / variance(market)
+           "the market moves 1% -> the stock tends to move beta %"
+    correlation (-1 to 1): how consistently the stock follows the market.
+    Caution: a thinly traded stock whose price doesn't update every day looks
+    like it ignores the market, so its beta comes out too low."""
+    both = pd.concat([stock_returns, market_returns], axis=1, join="inner").dropna()
+    stock, market = both.iloc[:, 0], both.iloc[:, 1]
+    return float(stock.cov(market) / market.var()), float(stock.corr(market))
+
+
 # ---------- command ----------
 
 USAGE = "usage: uv run quant-risk CODE [YEARS]   e.g. quant-risk BBRI   or   quant-risk BBRI 10"
@@ -103,7 +141,8 @@ def main(argv: list[str] | None = None) -> int:
     day_vol, year_vol = volatility(returns)
 
     bench_prices, _ = load_prices(BENCHMARK, years, engine)
-    _, bench_vol = volatility(daily_returns(bench_prices, calendar))
+    bench_returns = daily_returns(bench_prices, calendar)
+    _, bench_vol = volatility(bench_returns)
 
     print(f"{code} · {years} years ({prices.index[0].date()} → {prices.index[-1].date()}) · from prices_clean")
     print(f"daily returns   {len(returns):,} used, {dropped} dropped (they span skipped trading days)")
@@ -114,6 +153,13 @@ def main(argv: list[str] | None = None) -> int:
         lo, hi = rolling.idxmin(), rolling.idxmax()
         print(f"last {ROLLING_DAYS} days    {pct(rolling.iloc[-1])} per year   "
               f"(lowest {pct(rolling[lo])} in {lo:%Y-%m}, highest {pct(rolling[hi])} in {hi:%Y-%m})")
+
+    dd = drawdown(prices)
+    status = f"recovered {dd.recovered.date()}" if dd.recovered is not None else "not recovered yet"
+    print(f"max drawdown    {pct(dd.depth)}  (peak {dd.peak.date()} → bottom {dd.bottom.date()}, {status})")
+    print(f"below peak now  {pct(dd.current)}")
+    b, corr = beta(returns, bench_returns)
+    print(f"beta vs {BENCHMARK}    {b:.2f}   (correlation {corr:.2f})")
     return 0
 
 

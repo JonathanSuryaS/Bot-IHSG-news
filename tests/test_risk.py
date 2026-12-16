@@ -46,3 +46,36 @@ def test_rolling_volatility_uses_the_last_n_returns():
     assert len(roll) == 3                         # windows end on returns 3, 4 and 5
     assert roll.iloc[0] == pytest.approx(r.iloc[:3].std() * math.sqrt(TRADING_DAYS))
     assert roll.iloc[-1] == pytest.approx(r.iloc[-3:].std() * math.sqrt(TRADING_DAYS))
+
+
+# ---------- step 1b: drawdown and beta ----------
+
+from quant.risk import beta, drawdown
+
+IHSG_MOVES = pd.Series([0.01, -0.015, 0.02, -0.01, -0.03], index=CALENDAR[1:])
+
+
+# Test 5: drawdown of the hand example = 103 -> 95 = -7,8%, not recovered
+def test_drawdown_matches_the_hand_calculation():
+    dd = drawdown(PRICES)
+    assert dd.depth == pytest.approx(95 / 103 - 1)          # -7,77%
+    assert (dd.peak, dd.bottom) == (CALENDAR[3], CALENDAR[5])
+    assert dd.recovered is None
+    assert dd.current == pytest.approx(95 / 103 - 1)        # still at the bottom today
+
+
+# Test 6: going back above the old peak counts as recovered, on the right day
+def test_drawdown_recovery():
+    prices = pd.Series([100, 120, 90, 110, 125, 118], index=CALENDAR, dtype=float)
+    dd = drawdown(prices)
+    assert dd.depth == pytest.approx(90 / 120 - 1)          # -25%
+    assert (dd.peak, dd.bottom, dd.recovered) == (CALENDAR[1], CALENDAR[2], CALENDAR[4])
+    assert dd.current == pytest.approx(118 / 125 - 1)       # -5,6% below the new high of 125
+
+
+# Test 7: beta = 1,99 with the IHSG moves used by hand; the market vs itself = 1
+def test_beta_matches_the_hand_calculation():
+    b, corr = beta(daily_returns(PRICES, CALENDAR), IHSG_MOVES)
+    assert b == pytest.approx(1.99, abs=0.01)
+    assert -1 <= corr <= 1
+    assert beta(IHSG_MOVES, IHSG_MOVES) == pytest.approx((1.0, 1.0))
