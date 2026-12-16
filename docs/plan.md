@@ -89,11 +89,12 @@ Value-at-Risk and Expected Shortfall (historical, parametric, Monte Carlo).
 
 **Build:**
 
-- [ ] `src/quant/risk.py` with all of the above, each with a test
+- [ ] `src/quant/risk.py` with all of the above, each with a test (done except
+  EWMA and GARCH volatility, PR #5)
 - [ ] Research note: "How fat are IDX tails?" Compare IHSG and 5 stocks to a
   normal distribution
 - [ ] VaR backtest: does your 99% VaR get broken about 1% of days? (Kupiec test)
-- [ ] Bot: `/risiko BBRI` shows volatility, beta, drawdown and VaR
+- [X] Bot: `/risiko BBRI` shows volatility, beta, drawdown and VaR (PR #5)
 
 **Done when:** the VaR backtest passes for IHSG, or you can explain why it fails.
 
