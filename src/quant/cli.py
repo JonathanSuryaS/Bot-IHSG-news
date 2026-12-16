@@ -5,8 +5,9 @@
     uv run quant-data load-universe  # save the IDX80 list from config/universe.yaml
     uv run quant-data update         # download ~10 years of daily prices (all)
     uv run quant-data update BBRI    # ...or only these codes
+    uv run quant-data check          # flag bad price days (run after every update)
 
-Coming next (docs/plan.md, Phase 0): `check`.
+Research reads prices_clean (prices minus the flagged days), never raw prices.
 """
 
 from __future__ import annotations
@@ -114,8 +115,23 @@ def cmd_update(*codes: str) -> int:
     return 1 if failed else 0
 
 
+def cmd_check() -> int:
+    from quant import quality
+
+    print("Checking prices for bad days...")
+    with db.connect() as conn:
+        counts = quality.run(conn)
+        worst = quality.worst_stocks(conn)
+        total, clean = quality.row_counts(conn)
+    for flag, n in counts.items():
+        top = ", ".join(f"{code} {days:,}" for code, days in worst.get(flag, []))
+        print(f"  {flag:<15} {n:>6,} days" + (f"   most: {top}" if top else ""))
+    print(f"prices {total:,} rows -> prices_clean {clean:,} rows ({total - clean:,} left out)")
+    return 0
+
+
 COMMANDS = {"init": cmd_init, "tables": cmd_tables, "load-universe": cmd_load_universe,
-            "update": cmd_update}
+            "update": cmd_update, "check": cmd_check}
 TAKES_CODES = {"update"}   # commands that accept extra arguments (stock codes)
 
 
