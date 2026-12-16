@@ -52,10 +52,10 @@ Quant work is only as good as its data. You already found that the hard way
 
 **Fix first (left over from the bot):**
 
-- [x] USD-reporting companies show Rp0 in `/fundamental` and `/valuasi`
+- [X] USD-reporting companies show Rp0 in `/fundamental` and `/valuasi`
   (ADRO, AADI, MEDC, INCO, AMMN, TPIA, BRPT, ITMG, ...)
-- [x] Payout ratio divides by the wrong year's profit
-- [x] Morning brief fails when the model stalls (failed on 30 Nov, 2 Dec, 11 Dec):
+- [X] Payout ratio divides by the wrong year's profit
+- [X] Morning brief fails when the model stalls (failed on 30 Nov, 2 Dec, 11 Dec):
   move it to a script with retries, like the closing report
 
 **Build:**
