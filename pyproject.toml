@@ -33,6 +33,7 @@ brief-fundamental = "brief.fundamental:main"
 brief-valuation = "brief.valuation:main"
 brief-health = "brief.health:main"
 quant-data = "quant.cli:main"
+quant-risk = "quant.risk:main"
 
 
 [build-system]
