@@ -3,8 +3,10 @@
     uv run quant-data init           # create / upgrade the tables (safe to re-run)
     uv run quant-data tables         # list tables and row counts
     uv run quant-data load-universe  # save the IDX80 list from config/universe.yaml
+    uv run quant-data update         # download ~10 years of daily prices (all)
+    uv run quant-data update BBRI    # ...or only these codes
 
-Coming next (docs/plan.md, Phase 0): `update`, `check`.
+Coming next (docs/plan.md, Phase 0): `check`.
 """
 
 from __future__ import annotations
@@ -75,16 +77,55 @@ def cmd_load_universe() -> int:
     return 0
 
 
-COMMANDS = {"init": cmd_init, "tables": cmd_tables, "load-universe": cmd_load_universe}
+def cmd_update(*codes: str) -> int:
+    from quant import prices
+
+    wanted = [c.upper() for c in codes]
+    with db.connect() as conn:
+        targets = prices.targets(conn, wanted)
+        unknown = sorted(set(wanted) - {code for code, _ in targets})
+        if unknown:
+            print("not in securities (run load-universe first?): " + ", ".join(unknown),
+                  file=sys.stderr)
+        if not targets:
+            return 1
+
+        print(f"Downloading {prices.YEARS} years of daily prices for "
+              f"{len(targets)} securities...")
+        saved = skipped = 0
+        failed = []
+        for i, (code, symbol) in enumerate(targets, start=1):
+            try:
+                r = prices.update_one(conn, code, symbol)
+            except Exception as e:  # one failing stock must not stop the others
+                failed.append(f"{code} ({type(e).__name__})")
+                print(f"  {i}/{len(targets)} {code}: FAILED {type(e).__name__}")
+                continue
+            if not r["saved"]:
+                failed.append(f"{code} (no data on Yahoo)")
+            saved += r["saved"]
+            skipped += r["skipped"]
+            print(f"  {i}/{len(targets)} {code}: {r['saved']:,} days, {r['first']} to {r['last']}"
+                  + (f" ({r['skipped']} skipped)" if r["skipped"] else ""))
+
+    print(f"done: {saved:,} rows saved" + (f", {skipped} skipped (impossible values)" if skipped else ""))
+    if failed:
+        print("failed: " + ", ".join(failed))
+    return 1 if failed else 0
+
+
+COMMANDS = {"init": cmd_init, "tables": cmd_tables, "load-universe": cmd_load_universe,
+            "update": cmd_update}
+TAKES_CODES = {"update"}   # commands that accept extra arguments (stock codes)
 
 
 def main(argv: list[str] | None = None) -> int:
     args = sys.argv[1:] if argv is None else argv
-    if len(args) != 1 or args[0] not in COMMANDS:
+    if not args or args[0] not in COMMANDS or (len(args) > 1 and args[0] not in TAKES_CODES):
         print(USAGE, file=sys.stderr)
         return 2
     try:
-        return COMMANDS[args[0]]()
+        return COMMANDS[args[0]](*args[1:])
     except db.ConfigError as e:
         print(f"config error: {e}", file=sys.stderr)
         return 2
