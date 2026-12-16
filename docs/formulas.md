@@ -1,0 +1,949 @@
+# Formulas
+
+The calculations behind the quant lab, each with the formula, a worked example you can redo
+by hand, real numbers from the database, how to read it, and where it lives in the code.
+Words and terms: [glossary.md](glossary.md). Progress: [progress.md](progress.md).
+Ratio formulas (ROE, PBV, ...) are in the bot: `/formula ROE`.
+
+Real numbers: last 5 years (Dec 2021 → Dec 2026), from `prices_clean`, via `uv run quant-risk CODE`.
+Numbers use Indonesian style: 29,6% = twenty-nine point six percent.
+
+`quant-risk` prints these in 5 sections: **How much it swings** (volatility, rolling
+volatility), **Worst fall** (drawdown), **Link to the market** (beta, correlation),
+**A bad day** (VaR, Expected Shortfall) and **Was the risk worth it?** (Sharpe, Sortino),
+each with a plain-language note.
+
+Every section ends with **What it means for your money**, using one story: you put
+**Rp10.000.000 into BBRI**.
+
+- [The example used everywhere](#the-example-used-everywhere)
+- [Daily return](#daily-return)
+- [Building blocks: average, variance, standard deviation, covariance](#building-blocks)
+- [Volatility](#volatility)
+- [Why √241](#why-241)
+- [Rolling volatility](#rolling-volatility)
+- [Maximum drawdown](#maximum-drawdown)
+- [Beta](#beta)
+- [Correlation](#correlation)
+- [Risk-free rate](#risk-free-rate)
+- [Sharpe ratio](#sharpe-ratio)
+- [Sortino ratio](#sortino-ratio)
+- [VaR and Expected Shortfall](#var-and-expected-shortfall)
+- [Three ways to get them: notebook, summary, fake notebook](#three-ways-to-get-them-notebook-summary-fake-notebook)
+- [Coming next](#coming-next)
+
+---
+
+## The example used everywhere
+
+A made-up stock over 6 trading days, and IHSG's moves on the same days. The tests in
+[tests/test_risk.py](../tests/test_risk.py) check the code against exactly these numbers.
+
+| Day         | 0   | 1     | 2      | 3     | 4      | 5      |
+| ----------- | --- | ----- | ------ | ----- | ------ | ------ |
+| Stock price | 100 | 102   | 99     | 103   | 101    | 95     |
+| IHSG move   | –  | +1,0% | −1,5% | +2,0% | −1,0% | −3,0% |
+
+---
+
+## Daily return
+
+**Answers:** how much did the price change from one trading day to the next?
+
+```
+return = today's price ÷ previous day's price − 1
+```
+
+**Example:**
+
+| Day | Calculation     | Return  |
+| --- | --------------- | ------- |
+| 1   | 102 ÷ 100 − 1 | +2,00%  |
+| 2   | 99 ÷ 102 − 1  | −2,94% |
+| 3   | 103 ÷ 99 − 1  | +4,04%  |
+| 4   | 101 ÷ 103 − 1 | −1,94% |
+| 5   | 95 ÷ 101 − 1  | −5,94% |
+
+Average day = (2,00 − 2,94 + 4,04 − 1,94 − 5,94) ÷ 5 = **−0,96%**
+
+**Rules in this project:**
+
+- Use the **adjusted** close, so dividends and splits don't look like losses.
+- A return must cover **exactly one trading day** (IHSG's days are the calendar). If the
+  stock skipped days (suspension, no trades), the jump across that gap is not one day's move,
+  so it's **dropped**. Example: ARTO over 10 years, 83 returns dropped.
+
+**Real:** BBRI average day +0,02%, IHSG −0,02%.
+
+**What it means for your money:**
+
+- **+2%** = your Rp10.000.000 became **Rp10.200.000**: Rp200.000 gained today, on paper.
+  −2% = Rp9.800.000.
+- **Why %, not Rupiah:** it compares a Rp2.900 stock with a Rp9.000 one, and Rp10 juta with
+  Rp1 miliar. +2% means the same for everyone.
+- **Why the adjusted price:** when BBRI pays a dividend the price drops by about that amount,
+  but you received the cash, so you didn't lose anything. The adjusted price counts it back in.
+- **BBRI's average day, +0,02%,** is about Rp2.000 a day on Rp10 juta. Tiny: the swings
+  around the average matter far more (next section).
+
+**Code:** `daily_returns()` in [src/quant/risk.py](../src/quant/risk.py)
+
+---
+
+## Building blocks
+
+Four calculations that volatility, beta, correlation and Sharpe are made of.
+
+**Symbols:**
+
+| Symbol | Means                                                  |
+| ------ | ------------------------------------------------------ |
+| n      | number of days (returns). In the example, n = 5        |
+| rₜ    | the return on day t (r₁ = +2,00%, r₂ = −2,94%, ...) |
+| Σ     | "sigma": add up over all days                          |
+| r̄    | "r-bar": the average of r                              |
+
+### Average (mean)
+
+```
+r̄ = Σ rₜ ÷ n          "add up all returns, divide by how many there are"
+```
+
+**Example:** (2,00 − 2,94 + 4,04 − 1,94 − 5,94) ÷ 5 = −4,78 ÷ 5 = **−0,96%**.
+IHSG: (1,0 − 1,5 + 2,0 − 1,0 − 3,0) ÷ 5 = **−0,50%**.
+
+### Variance
+
+```
+variance(r) = Σ (rₜ − r̄)² ÷ (n − 1)     "the average squared distance from the average"
+```
+
+**Example:**
+
+| Day            | 1     | 2      | 3     | 4      | 5      | Sum   | ÷ (n − 1) = ÷ 4 |
+| -------------- | ----- | ------ | ----- | ------ | ------ | ----- | ------------------ |
+| rₜ − r̄     | +2,96 | −1,98 | +4,99 | −0,98 | −4,98 |       |                    |
+| (rₜ − r̄)² | 8,74  | 3,94   | 24,97 | 0,97   | 24,84  | 63,46 | **15,87**    |
+
+- **Why square?** Distances above (+) and below (−) the average would cancel to 0 if you
+  just added them. Squaring makes them all positive, and makes big moves count extra.
+- **Why ÷ (n − 1), not n?** The average r̄ was computed from the same 5 days, which makes the
+  distances look slightly smaller than they really are. Dividing by 4 instead of 5 corrects
+  that (it's called the sample variance; pandas' `.var()` does it by default).
+- **The catch:** the unit is "%²" (percent squared), which has no everyday meaning. Hence:
+
+### Standard deviation
+
+```
+standard deviation(r) = √ variance(r)     "the typical distance from the average"
+```
+
+**Example:** √15,87 = **3,98%**. Back in plain percent: on a typical day the return is about
+3,98 points away from the average day. This **is** the daily volatility.
+
+### Covariance
+
+```
+covariance(a, b) = Σ (aₜ − ā) × (bₜ − b̄) ÷ (n − 1)
+                   "do a and b tend to be above / below their averages on the same days?"
+```
+
+**Example** (a = the stock, b = IHSG):
+
+| Day                           | 1     | 2      | 3     | 4      | 5      | Sum   | ÷ 4           |
+| ----------------------------- | ----- | ------ | ----- | ------ | ------ | ----- | -------------- |
+| stock − its average (−0,96) | +2,96 | −1,98 | +4,99 | −0,98 | −4,98 |       |                |
+| IHSG − its average (−0,50)  | +1,5  | −1,0  | +2,5  | −0,5  | −2,5  |       |                |
+| multiplied                    | 4,44  | 1,98   | 12,49 | 0,49   | 12,46  | 31,86 | **7,97** |
+
+**How to read each day's product:**
+
+- Both above average (+ × +) or both below (− × −) → **positive**: they moved together.
+- One above, one below (+ × −) → **negative**: they moved opposite.
+- Here every day is positive: the stock and IHSG always moved the same way → covariance
+  **+7,97**.
+
+**The catch:** the size of the number depends on how big the moves are (unit again "%²"), so
+"7,97" alone doesn't tell you if the link is strong. Two fixes use it:
+
+- **Beta** divides it by IHSG's variance → "how much the stock moves per 1% of IHSG".
+- **Correlation** divides it by both standard deviations → a score from −1 to +1.
+
+**Neat fact:** variance is covariance with itself: variance(a) = covariance(a, a).
+
+**Code:** pandas `.mean()`, `.var()`, `.std()`, `.cov()`, used inside
+[src/quant/risk.py](../src/quant/risk.py)
+
+---
+
+## Volatility
+
+**Answers:** how much does the price swing? Higher = a bumpier ride.
+
+```
+daily volatility  = standard deviation of the daily returns
+                  = √( Σ (rₜ − r̄)² ÷ (n − 1) )
+yearly volatility = daily volatility × √241
+```
+
+The building blocks are explained [above](#building-blocks).
+
+**Standard deviation, step by step** (the typical distance from the average):
+
+| Step                       | Day 1 | Day 2  | Day 3 | Day 4  | Day 5  |
+| -------------------------- | ----- | ------ | ----- | ------ | ------ |
+| Return                     | +2,00 | −2,94 | +4,04 | −1,94 | −5,94 |
+| Minus the average (−0,96) | +2,96 | −1,98 | +4,99 | −0,98 | −4,98 |
+| Squared                    | 8,74  | 3,94   | 24,97 | 0,97   | 24,84  |
+
+1. Add the squares: 63,46
+2. Divide by (number of returns − 1) = 4 → 15,87 (this is the **variance**)
+3. Square root → **3,98% per day**
+4. × √241 (= 15,52) → **61,8% per year**
+
+Why divide by 4 and not 5: with a sample, dividing by n − 1 corrects for using the sample's
+own average. pandas' `.std()` does this by default.
+
+**Real:** IHSG 17,9% · BBRI 29,6% · ADRO 42,0% · BKSL 60,1% per year.
+
+**Read it:**
+
+- ADRO swings about 2,3× as much as the market.
+- **0% does not mean safe.** BKSL's volatility hit 0% in May 2023: it traded 72 days at
+  exactly Rp50, IDX's minimum price, so it couldn't go lower. Its drawdown later reached −81%.
+
+**What it means for your money** (BBRI, 1,91% per day, 29,6% per year):
+
+- On a normal day your Rp10 juta moves about **Rp191.000**, up or down.
+- In BBRI's real 5 years: **77% of days** stayed within ±1,91% (±Rp191.000), **95%** within
+  ±3,82% (±Rp382.000). But **14 days** moved more than ±5,7% (±Rp573.000). A bell curve
+  predicts only ~3 such days: crash days happen more often than textbooks assume (fat tails).
+- **Per year:** a typical year ends roughly between **Rp7 juta and Rp13 juta**. BBRI's actual
+  years: 2022 +25%, 2023 +23%, 2024 −22%, 2025 −2%, 2026 −16%.
+- **Why it matters:** can you sleep at night? IHSG (17,9%) is a calm ride, BBRI (29,6%)
+  bumpy, ADRO (42,0%) a roller coaster. If you need the money next year, a volatile stock
+  may be down 30% exactly then.
+
+**Code:** `volatility()` in [src/quant/risk.py](../src/quant/risk.py)
+
+---
+
+## Why √241
+
+**241** = IDX trading days per year (IHSG has 2.411 days in 10 years). US markets use 252.
+
+Daily swings **partly cancel out**, so they grow with the **square root** of time, not in a
+straight line. Coin-flip example, each day ±1%:
+
+| Day 1 | Day 2 | Total over 2 days |
+| ----- | ----- | ----------------- |
+| +1%   | +1%   | +2%               |
+| +1%   | −1%  | 0%                |
+| −1%  | +1%   | 0%                |
+| −1%  | −1%  | −2%              |
+
+The typical 2-day swing is √2 × 1% ≈ 1,41%, not 2 × 1% = 2%. In general:
+
+```
+swing over N days = daily swing × √N
+```
+
+**Check on BBRI:** 1,91% × √241 = 29,6% per year ✅. With × 241 it would be 460% ❌.
+
+**Where else:** the yearly return grows in a straight line (× 241) but volatility with √241,
+so a yearly Sharpe ratio = daily Sharpe × 241 ÷ √241 = daily Sharpe × √241.
+
+**What it means for your money:** a stock that swings ±Rp191.000 on a normal day does **not**
+swing ±Rp46 juta (241 × Rp191.000) in a year, because good and bad days partly cancel. It
+swings about ±Rp2,96 juta (√241 × Rp191.000), which is the 29,6% per year above.
+
+**Code:** `TRADING_DAYS = 241` in [src/quant/risk.py](../src/quant/risk.py)
+
+---
+
+## Rolling volatility
+
+**Answers:** how did the swings change over time?
+
+```
+rolling volatility on day t = yearly volatility of the last 60 returns up to day t
+```
+
+Same formula as volatility, recalculated every day on a moving 60-day window (~3 months).
+
+**Example** (window of 3 instead of 60): the first value uses returns 1–3, the next 2–4,
+the last 3–5.
+
+**Real:** BBRI's last 60 days 45,5% per year vs 29,6% over 5 years: it swings much more now
+(the October 2026 crash). Lowest 14,8% (Sep 2023), highest 51,6% (Apr 2025).
+
+**What it means for your money:**
+
+- 5-year volatility is the **climate** ("this city usually gets 30 mm of rain a month");
+  the last 60 days is the **current weather** ("it's been pouring for 3 months").
+- BBRI now 45,5% vs 29,6% normally: it's in a **storm**, swinging about 1,5× more than usual.
+  Your Rp10 juta is jumping around more than BBRI's history alone would suggest.
+
+**Code:** `rolling_volatility()` in [src/quant/risk.py](../src/quant/risk.py)
+
+---
+
+## Maximum drawdown
+
+**Answers:** what was the deepest fall from a peak, and did it recover?
+
+```
+drawdown on day t = price on day t ÷ highest price so far − 1
+maximum drawdown  = the most negative drawdown
+```
+
+**Example:**
+
+| Day            | 0   | 1   | 2      | 3   | 4      | 5                |
+| -------------- | --- | --- | ------ | --- | ------ | ---------------- |
+| Price          | 100 | 102 | 99     | 103 | 101    | 95               |
+| Highest so far | 100 | 102 | 102    | 103 | 103    | 103              |
+| Drawdown       | 0%  | 0%  | −2,9% | 0%  | −1,9% | **−7,8%** |
+
+Maximum drawdown = **−7,8%** (peak 103 on day 3 → bottom 95 on day 5), not recovered.
+
+- **Recovered** = the first day after the bottom when the price is back at or above the old peak.
+- **Below peak now** = today's drawdown.
+
+"Highest so far" is a **running maximum** (`cummax` in pandas).
+
+**Real:**
+
+|      | Max drawdown | Peak → bottom       | Recovered             |
+| ---- | ------------ | -------------------- | --------------------- |
+| BBRI | −51,3%      | Mar 2024 → Oct 2026 | not yet (now −44,8%) |
+| ADRO | −41,6%      | Oct 2022 → May 2023 | Jul 2024              |
+| BKSL | −80,9%      | Dec 2025 → Dec 2026 | not yet               |
+
+**Read it:** volatility says "bumpy"; drawdown says how deep the hole got and how long it took
+to climb out. A −50% fall needs +100% to recover.
+
+**What it means for your money:**
+
+- Bought at the March 2024 peak: your **Rp10 juta became Rp4,87 juta** at the October 2026
+  bottom (−51,3%).
+- To get back to Rp10 juta from Rp4,87 juta, BBRI must rise **+105%**. Losses are harder to
+  undo than they look: −50% needs +100%.
+- **Below peak now −44,8%:** whoever bought at the 2024 top still has only **Rp5,52 juta**,
+  more than 2½ years later.
+- **Why it matters:** most investors don't sell on a bumpy day; they sell in panic halfway
+  down a −50% hole. Ask yourself: could I hold on through that?
+
+**Code:** `drawdown()` in [src/quant/risk.py](../src/quant/risk.py)
+
+---
+
+## Beta
+
+**Answers:** when the market (IHSG) moves 1%, how much does the stock tend to move?
+
+```
+beta = covariance(stock, IHSG) ÷ variance(IHSG)
+
+     = Σ (stockₜ − stock average) × (IHSGₜ − IHSG average) ÷ (n − 1)
+       ─────────────────────────────────────────────────────────────
+                 Σ (IHSGₜ − IHSG average)² ÷ (n − 1)
+
+     = Σ (stockₜ − stock average) × (IHSGₜ − IHSG average)
+       ───────────────────────────────────────────────────     (the "÷ (n − 1)" cancels out)
+                 Σ (IHSGₜ − IHSG average)²
+```
+
+Covariance and variance: see [Building blocks](#building-blocks).
+Only days where **both** have a valid one-day return are used.
+
+**Example** (stock average −0,96%, IHSG average −0,50%):
+
+| Step                    | Day 1 | Day 2  | Day 3 | Day 4  | Day 5  | Sum   | ÷ 4                        |
+| ----------------------- | ----- | ------ | ----- | ------ | ------ | ----- | --------------------------- |
+| Stock minus its average | +2,96 | −1,98 | +4,99 | −0,98 | −4,98 |       |                             |
+| IHSG minus its average  | +1,5  | −1,0  | +2,5  | −0,5  | −2,5  |       |                             |
+| Multiplied              | 4,44  | 1,98   | 12,49 | 0,49   | 12,46  | 31,86 | **7,97** (covariance) |
+| IHSG squared            | 2,25  | 1,00   | 6,25  | 0,25   | 6,25   | 16,00 | **4,00** (variance)   |
+
+beta = 7,97 ÷ 4,00 = **1,99**: the stock moves about 2% when IHSG moves 1%.
+
+**Real:** BBRI 1,12 · ADRO 0,87 · BKSL 1,44. IHSG against itself = exactly 1.
+
+**Read it:**
+
+- Above 1: amplifies market moves (falls harder in a crash). Below 1: calmer than the market,
+  or driven by something else (ADRO by coal prices).
+- **Caution:** a thinly traded stock whose price doesn't change every day seems to "ignore"
+  the market, so its beta comes out **too low**.
+
+**What it means for your money:** if IHSG falls 10%, your Rp10 juta tends to lose about
+
+| Stock | Beta | Loss on Rp10 juta |
+| ----- | ---- | ----------------- |
+| BBRI  | 1,12 | ~Rp1,12 juta      |
+| ADRO  | 0,87 | ~Rp0,87 juta      |
+| BKSL  | 1,44 | ~Rp1,44 juta      |
+
+Beta is **market risk**: the part you can't avoid by picking a "good" stock. In a crash like
+October 2026 everything falls; high-beta stocks fall harder.
+
+**Code:** `beta()` in [src/quant/risk.py](../src/quant/risk.py)
+
+---
+
+## Correlation
+
+**Answers:** how *consistently* does the stock move with the market? (Beta says *how much*.)
+
+```
+correlation = covariance(stock, IHSG) ÷ (standard deviation of stock × standard deviation of IHSG)
+```
+
+(daily standard deviations; the yearly √241 would cancel out anyway). Building blocks:
+[above](#building-blocks).
+
+Always between −1 and +1:
+
+- +1: always moves in the same direction, in proportion
+- 0: no relation
+- −1: always the opposite direction
+
+**Example:** 7,97 ÷ (3,98 × 2,00) = **1,00**. The made-up example is unrealistically tidy:
+the stock moved almost exactly 2× IHSG every day.
+
+**Real:** BBRI 0,68 (follows the market fairly closely) · ADRO 0,37 (coal matters more than
+IHSG) · BKSL 0,44.
+
+**Beta vs correlation:** a stock can have beta 1,0 with low correlation (big moves, often
+unrelated to the market) or a low beta with high correlation (small moves, but always in step).
+
+**What it means for your money:** square the correlation to get **the share of the stock's
+daily moves that are just "the market moving"** (called R²):
+
+| Stock | Correlation | Squared | Means                                                                                 |
+| ----- | ----------- | ------- | ------------------------------------------------------------------------------------- |
+| BBRI  | 0,68        | 0,46    | ~46% of BBRI's ups and downs are the market; 54% is BBRI's own story (earnings, news) |
+| ADRO  | 0,37        | 0,14    | only ~14% is the market; the rest is mostly coal prices                               |
+
+**Why it matters:** this is the key to diversification (Phase 2). Own BBRI **and** ADRO, and
+when one falls the other often doesn't, so your total money jumps around less than either
+stock alone. Two highly correlated stocks protect you from each other very little.
+
+### R² (R-squared)
+
+```
+R² = correlation²          (with one input, like IHSG; correlation is often written r)
+```
+
+**Answers:** what **share** of the stock's swinging is explained by the market?
+From 0 to 1 (0% to 100%). Strictly it's a share of the **variance** (the squared swings).
+
+**The picture that ties beta, r and R² together:** plot one dot per trading day: IHSG's return
+across, the stock's return up. Draw the best straight line through the dots:
+
+```
+stock return = beta × IHSG return + leftover
+```
+
+- **Beta** = the **slope** of the line: how much the stock moves per 1% of IHSG.
+- **r** (correlation) = how **tightly** the dots hug the line.
+- **R²** = the share of the stock's swinging the line explains. The rest (1 − R²) is the
+  "leftover": the stock's own story, the part diversification can remove.
+
+**Check with BBCA (5 years):** r = 0,65 → R² = 0,65² = **0,42**. The same from the swings:
+market part = beta × IHSG daily swing = 0,97 × 1,15% = 1,12%; 1,12² ÷ 1,72² = 1,25 ÷ 2,96
+= **0,42**. So ~42% of BBCA's swinging is the market, ~58% is BBCA's own.
+
+**Why square it:** correlations look bigger than they are. r = 0,5 sounds like "half", but
+R² = 0,25: the market explains only a quarter.
+
+**Capital R² vs small r²:** the same number when there's one input (our case). With several
+inputs (IHSG, coal prices, the Rupiah...), R² is the general measure of how well they
+explain the stock together. That's how factor models (Phase 3) use it.
+
+**Code:** `beta()` returns beta and correlation, in [src/quant/risk.py](../src/quant/risk.py);
+`quant-risk` prints R² as "~42% of its daily moves are just the market moving".
+
+---
+
+## Risk-free rate
+
+**Answers:** what could you have earned with no risk at all, on each day?
+
+```
+risk-free return on day t = BI rate in force on day t ÷ 241
+```
+
+The BI rate history is in [config/bi_rate.yaml](../config/bi_rate.yaml): one line per change,
+with sources. Each trading day gets the rate in force that day, so a 2021 day is compared
+with 2021's 3,50%, not today's 6,25%.
+
+**Example:** BI rate 6% → 6% ÷ 241 = **0,0249% per day**.
+
+**Real:** average over the last 5 years **5,3%** per year (3,50% in 2021, 6,25% now).
+The history starts 18 Feb 2021, so longer periods only use days from then on.
+
+**Why the BI rate:** "risk-free" normally means a **short-term** rate. A 10-year government
+bond (SBN, ~8% now) can still change price, so it isn't risk-free over one day.
+
+**What it means for your money:** at 6,25%, Rp10 juta in a safe deposit-like investment earns
+about Rp625.000 a year, or Rp2.600 per trading day, with no risk. A stock has to beat that to
+be worth the risk.
+
+**Code:** `load_bi_rate()`, `risk_free_daily()` in [src/quant/risk.py](../src/quant/risk.py)
+
+---
+
+## Sharpe ratio
+
+**Answers:** was the risk worth it? Extra return above the risk-free rate, per unit of risk.
+
+```
+excess return on day t = return on day t − risk-free return on day t
+Sharpe = average(excess) ÷ standard deviation(excess) × √241
+```
+
+**Example** (risk-free 0, to see the core): −0,96% ÷ 3,98% = −0,240 per day,
+× √241 (15,52) = **−3,73**. With a 6% risk-free rate: −3,83, worse, because a safe 6% was
+available and the stock lost money.
+
+**Real (5 years):** IHSG **−0,50** · BBRI **−0,04** · ADRO **0,70**
+
+**Read it:**
+
+- **Below 0:** a risk-free investment did better. All the swings bought you nothing.
+- **Around 0,5:** decent. **1 or more:** very good, and rare over long periods.
+- Compare stocks with each other or with IHSG, not with a magic threshold.
+
+**What it means for your money:**
+
+- **IHSG −0,50:** over 5 years, simply holding the market did worse than a risk-free BI-rate
+  investment, and you had to sit through 17,9% yearly swings for it.
+- **BBRI −0,04:** about break-even with the risk-free rate on average, but with 29,6% swings.
+- **ADRO 0,70:** each unit of risk paid about 0,7 units of extra return. Good, but remember
+  the ride: −41,6% drawdown on the way.
+
+**Why subtract the BI rate (opportunity cost):** a safe choice is always available: a deposit,
+a money-market fund, short-term government bonds, paying about the BI rate with no risk of
+Rp10 juta becoming Rp5 juta. Buying a stock only makes sense if it pays **more** than that.
+So the reward for risk = what the stock earned − what the safe choice would have earned.
+Like a commission job paying Rp1,3 juta a month vs a fixed Rp5,3 juta: you didn't "earn
+Rp1,3 juta", you were Rp4 juta worse off.
+
+**Worked example: BBCA, Rp10 juta, last 5 years (1.198 days: 531 up, 548 down, 119 flat):**
+
+*Step 1, the reward (top of the fraction, the same for Sharpe and Sortino):*
+
+|                       | Per day (average) | Per year (× 241)            |
+| --------------------- | ----------------- | --------------------------- |
+| BBCA earned           | +Rp572            | +Rp137.819 (1,38%)          |
+| A BI-rate deposit     | +Rp2.188          | +Rp527.337 (5,27%)          |
+| **Extra from BBCA**   | **−Rp1.616**      | **−Rp389.518 (−3,90%)**     |
+
+*Step 2, the pain (bottom of the fraction):*
+
+|                                                   | Per day    | Per year (× √241)  |
+| ------------------------------------------------- | ---------- | ------------------ |
+| Sharpe: typical swing, up **and** down            | ±Rp172.450 | **±Rp2.677.151**   |
+| Sortino: typical **fall** (up days count as 0)    | Rp122.690  | **Rp1.904.660**    |
+
+*Step 3, divide:*
+
+- **Sharpe** = −Rp389.518 ÷ Rp2.677.151 = **−0,15**: for every Rp1 juta of swinging you sat
+  through, you ended up Rp145.000 behind the safe deposit.
+- **Sortino** = −Rp389.518 ÷ Rp1.904.660 = **−0,20**: for every Rp1 juta of *falling*, Rp205.000
+  behind.
+
+*What "good" would have needed:* Sharpe 0,5 = 0,5 × Rp2,68 juta = Rp1,34 juta **above** the
+deposit, so BBCA earning ~Rp1,87 juta a year (~18,7%). It earned Rp138.000.
+
+**Shortcut:** Sharpe × yearly volatility ≈ the extra return per year: −0,15 × 26,8% ≈ −4%.
+
+**Volatility drag (why the Sharpe uses the average day, and why that's higher than what you
+actually earned):**
+Sharpe uses the **average daily return** × 241. That's not the same as how much your money
+actually grew per year (the CAGR), because losses hurt more than equal gains help:
+
+```
++50% then −50%:  Rp10 juta → Rp15 juta → Rp7,5 juta     average day 0%, but you lost 25%
+```
+
+|      | Average day × 241 | Actual growth per year | Gap     | ½ × volatility² |
+| ---- | ------------------ | ---------------------- | ------- | ------------------ |
+| BBRI | +4,1%              | −0,3%                 | 4,4 pts | 4,4 pts            |
+| IHSG | −3,7%             | −5,2%                 | 1,5 pts | 1,6 pts            |
+
+The gap is about **½ × volatility²**: the more a stock swings, the more its real growth falls
+behind its average day. That's why BBRI's Sharpe is −0,04 (average day +4,1% vs BI rate 5,3%)
+while your money actually shrank slightly. This is standard: Sharpe is defined on the average.
+
+**Code:** `sharpe()` in [src/quant/risk.py](../src/quant/risk.py)
+
+---
+
+## Sortino ratio
+
+**Answers:** the same as Sharpe, but only **down** swings count as risk. Nobody minds a stock
+jumping up.
+
+```
+downside deviation = √( average of (min(excess, 0))² over all days )
+Sortino = average(excess) ÷ downside deviation × √241
+```
+
+**Example** (risk-free 0): only the down days count.
+
+| Day              | 1     | 2      | 3     | 4      | 5      |
+| ---------------- | ----- | ------ | ----- | ------ | ------ |
+| Return           | +2,00 | −2,94 | +4,04 | −1,94 | −5,94 |
+| min(return, 0)² | 0     | 8,65   | 0     | 3,77   | 35,29  |
+
+1. Sum: 47,71. Divide by **all 5 days** (not 4): 9,54
+2. Square root: **3,09%** (downside deviation)
+3. −0,96% ÷ 3,09% × √241 = **−4,81**
+
+**Real (5 years):** IHSG **−0,64** · BBRI **−0,06** · ADRO **1,07**
+
+**Read it:** a Sortino much higher than the Sharpe means the stock's big swings were mostly
+**up**. ADRO: Sharpe 0,70 but Sortino 1,07, so a good part of its volatility was upside.
+
+**What it means for your money:** if what scares you is losing money (not big gains),
+Sortino is the fairer score. ADRO's ups were large, so judged only on its downs it looks
+clearly better than its Sharpe suggests.
+
+**BBCA in Rupiah:** see the worked example in [Sharpe ratio](#sharpe-ratio): the same
+−Rp389.518 reward, but divided by the falls only (Rp1,90 juta instead of Rp2,68 juta) →
+**−0,20**. When the reward is negative, Sortino can't rescue the stock: it only repeats the
+verdict.
+
+**Sharpe vs Sortino in one line each:** Sharpe = was the **whole ride** worth it? Sortino =
+was the **pain** (the falls) worth it? Named after William Sharpe (Nobel Prize 1990) and
+Frank Sortino.
+
+**Code:** `sortino()` in [src/quant/risk.py](../src/quant/risk.py)
+
+---
+
+## VaR and Expected Shortfall
+
+**Answers:** on a bad day, how much of my money could I lose?
+
+- **VaR (Value at Risk):** "on bad days you lose **at least** this much".
+- **ES (Expected Shortfall):** "and on those bad days you lose **this much on average**".
+  Also called CVaR.
+
+```
+k   = ⌈ number of days × (1 − level) ⌉     how many "bad days" (⌈ ⌉ = round UP)
+VaR = the loss on the k-th worst day        (the LEAST bad of the bad days)
+ES  = the average loss of the k worst days
+```
+
+**Level:** 95% = "1 day in 20" (about **once a month**), 99% = "1 day in 100"
+(**2–3 times a year**). Both count **trading** days (241 a year), and both are about **one
+day**, not a year.
+
+**In one line:** sort the days from worst, count off the worst 5% (or 1%), look at the least
+bad of them (VaR), and average them (ES).
+
+### A tiny version first: 40 days
+
+A stock held for 40 days, sorted from worst. The bottom of the list:
+
+```
+ 1st worst   −6,0%   ┐
+ 2nd worst   −3,0%   ┘ ← 5% of 40 = 2 bad days
+ 3rd worst   −1,5%
+ ...  (37 more)
+```
+
+- k = ⌈ 40 × 0,05 ⌉ = **2**
+- **VaR 95%** = the least bad of the 2 = **3,0%**. Every bad day lost 3% **or more** (−3% and
+  −6%): that's what "at least" means.
+- **ES 95%** = (6,0 + 3,0) ÷ 2 = **4,5%**
+
+### BBCA: the real notebook (last 5 years, Rp10 juta)
+
+**The notebook** = BBCA's 1.198 real days:
+
+```
+20 Dec 2021   −1,67%
+21 Dec 2021    0,00%
+22 Dec 2021   −0,68%
+...  (1.195 more lines)
+```
+
+**Sorted from worst:**
+
+```
+  1st worst   −14,81%   (16 Oct 2026)
+  2nd          −8,53%
+  ...
+ 12th          −4,60%   ← VaR 99%
+  ...
+ 60th          −2,52%   ← VaR 95%
+  ...
+1.198th       (the best day)
+```
+
+**At 95%:**
+
+1. Bad days: 1.198 × 0,05 = 59,9 → **60**
+2. **VaR** = the 60th worst = **2,52%** → 2,52% of Rp10 juta = **Rp252.000**:
+   "about once a month you lose **at least Rp252.000** in a day"
+3. **ES** = the 60 worst added up (−230,47%) ÷ 60 = **3,84%** → **Rp384.000**:
+   "and on those days you lose **Rp384.000 on average**"
+
+**At 99%:**
+
+1. Bad days: 1.198 × 0,01 = 11,98 → **12**
+2. **VaR** = the 12th worst = **4,60%** → **Rp460.000**:
+   "2–3 times a year you lose **at least Rp460.000**"
+3. **ES** = the average of the 12 worst:
+
+| # | Date | Return | # | Date | Return |
+|---|---|---|---|---|---|
+| 1 | 16 Oct 2026 | −14,81% | 7 | 28 Jan 2026 | −6,33% |
+| 2 | 8 Apr 2025 | −8,53% | 8 | 30 Jun 2026 | −6,33% |
+| 3 | 19 Oct 2026 | −6,86% | 9 | 24 Apr 2026 | −5,84% |
+| 4 | 9 May 2022 | −6,46% | 10 | 3 Jun 2026 | −5,15% |
+| 5 | 5 Jun 2026 | −6,45% | 11 | 12 May 2022 | −4,90% |
+| 6 | 29 Oct 2026 | −6,35% | 12 | 29 May 2026 | **−4,60%** ← VaR 99% |
+
+   Sum 82,61 ÷ 12 = **6,88%** → **Rp689.000**: "and on those days you lose **Rp689.000 on
+   average**". The single worst day took **Rp1,48 juta**. 9 of the 12 are in 2026.
+
+**What it says, in plain words:** about once a month BBCA has a day that takes Rp252.000 or
+more from your Rp10 juta (Rp384.000 typically); 2–3 times a year a crash day takes Rp460.000
+or more (Rp689.000 typically).
+
+### Why two levels (95% and 99%)?
+
+They answer different questions:
+
+| | 95% | 99% |
+|---|---|---|
+| How often | ~once a month | 2–3 times a year |
+| Kind of day | a **normal bad day** (a rainy day) | a **crash day** (a storm) |
+| Question | what regular loss should I be ready for? | what happens when it really goes wrong? |
+
+**The jump from 95% to 99% shows how deep the tail goes.** BBCA's VaR goes from 2,5% to 4,6%
+(1,8×). A small jump means crashes aren't much worse than ordinary bad days; a big jump means
+a trapdoor. Fund managers often use 95%; banks and regulators use stricter levels (the Basel
+bank rules: ES at 97,5%).
+
+### ES is always ≥ VaR (at the same level)
+
+VaR is the least bad of the bad days; ES is their average. Every bad day lost at least the VaR,
+so their average can't be smaller. They're equal only if all bad days are the same size (for
+example when there's just 1 bad day). **Across levels it can differ:** BBCA's ES 95% (3,8%) is
+below its VaR 99% (4,6%), because the 95% group includes 48 milder days. Compare 95% with 95%
+and 99% with 99%. (Test 16 in tests/test_risk.py checks this rule.)
+
+### Why ES and not just VaR?
+
+Two stocks with the same VaR 99% of 4,6%:
+
+| | Its 12 worst days | VaR 99% | ES 99% |
+|---|---|---|---|
+| Stock X | all between −4,6% and −5,5% | 4,6% | ~5% |
+| BBCA | −4,6% ... down to **−14,8%** | 4,6% | **6,9%** |
+
+VaR says they're equally risky. ES sees BBCA's **trapdoor**. That's why the Basel bank rules
+moved from VaR to ES.
+
+### Comparing stocks (5 years, loss on Rp10 juta)
+
+| | VaR 95% | ES 95% | VaR 99% | ES 99% | ES ÷ VaR (99%) |
+|---|---|---|---|---|---|
+| IHSG | Rp175.000 | Rp298.000 | Rp364.000 | Rp540.000 | 1,5× |
+| BBCA | Rp252.000 | Rp384.000 | Rp460.000 | Rp689.000 | 1,5× |
+| ADRO | Rp367.000 | Rp547.000 | Rp610.000 | Rp883.000 | 1,4× |
+| BKSL | Rp559.000 | Rp832.000 | Rp959.000 | Rp1,27 juta | 1,3× |
+
+Read **down** for how big the bad days are; read **ES ÷ VaR** for how deep the trapdoor is.
+If losing the ES 99% amount in one day would make you panic-sell, the stock (or the amount)
+is too much for you.
+
+### Common mistakes
+
+| ✗ Wrong | ✓ Right |
+|---|---|
+| "VaR 99% = 4,6%, so I can't lose more than 4,6%" | at least 4,6% on 1 day in 100; the worst day was 14,8% |
+| "1 in 100 = once every 100 calendar days" | 100 **trading** days: 2–3 times a year |
+| "that's my loss for the year" | it's for **one day** |
+| "it's a fixed fact about BBCA" | it depends on the period: these 5 years include the 2026 crash |
+| "it only works for Rp10 juta" | scale it: Rp100 juta → VaR 95% = Rp2,52 juta |
+
+**Code:** `var_historical()`, `expected_shortfall()` in [src/quant/risk.py](../src/quant/risk.py)
+
+---
+
+## Three ways to get them: notebook, summary, fake notebook
+
+The section above read the **real notebook** (method 1, "history"). There are two other ways,
+both shown in the "By method" lines of `quant-risk`.
+
+| Method | In plain words |
+|---|---|
+| **1. History** | read the **real notebook** |
+| **2. Bell curve** | no notebook: **guess** from a summary + the standard hill shape |
+| **3. Monte Carlo** | write a **fake notebook** by drawing slips from a jar, then read it like method 1 |
+
+### Method 2: only a summary (bell curve)
+
+Imagine you lost the notebook and only have a summary: "BBCA's average day is +0,006%, a
+typical move is 1,72%" (the volatility).
+
+You **assume** the days follow the usual pattern, like people's heights: most around the
+average, some a bit above or below, very few extreme. Drawn as a picture it's a hill, high in
+the middle, low at the edges: the **bell curve** (or *normal distribution*). It needs only
+those 2 numbers.
+
+The hill has fixed, measured rules:
+
+| | The bad zone starts at | The average bad day is at |
+|---|---|---|
+| 95% | **1,645** typical moves below average | **2,063** typical moves below |
+| 99% | **2,326** typical moves below | **2,665** typical moves below |
+
+**BBCA** (× 1,72%; the tiny average barely matters):
+
+| | Calculation | Result | On Rp10 juta | Real notebook |
+|---|---|---|---|---|
+| VaR 95% | 1,645 × 1,72% | 2,8% | Rp283.000 | Rp252.000 |
+| ES 95% | 2,063 × 1,72% | 3,6% | Rp355.000 | Rp384.000 |
+| VaR 99% | 2,326 × 1,72% | 4,0% | Rp401.000 | Rp460.000 |
+| ES 99% | 2,665 × 1,72% | 4,6% | **Rp459.000** | **Rp689.000** |
+
+**The catch:** stocks are not like people's heights. Nobody is 5 metres tall, but stocks do
+have "giants": crash days. BBCA's −14,8% day is 8,6 typical moves below average, which the
+hill shape calls impossible (less than once in the age of the universe). So the bell curve
+**underestimates crashes**: Rp459.000 vs the real Rp689.000 on crash days. The real days have
+**more quiet days and more crash days** than the hill: **fat tails**.
+
+### Method 3: a fake notebook (Monte Carlo)
+
+A jar full of paper slips, each with a possible day on it. Draw a slip, write it down, put it
+back, **10.000 times**: a fake notebook. Then read it **exactly like method 1**. The name
+comes from the Monte Carlo casino: it's built on random drawing.
+
+**What's on the slips is your choice, and it decides the answer.**
+
+**3a. Bell-curve slips** (what `quant-risk` does): slips following the hill from method 2.
+The first lines of the fake notebook:
+
+```
+Fake day 1: +0,53%    Fake day 5: −3,36%
+Fake day 2: −1,79%    Fake day 6: −2,24%
+Fake day 3: +1,30%    Fake day 7: +0,23%
+Fake day 4: +1,63%    Fake day 8: −0,54%     ... (9.992 more)
+```
+
+| | Bad days | Read off | Result | On Rp10 juta |
+|---|---|---|---|---|
+| VaR 95% | 5% of 10.000 = **500** | the 500th worst fake day | 2,9% | Rp288.000 |
+| ES 95% | | average of the 500 worst | 3,6% | Rp360.000 |
+| VaR 99% | 1% of 10.000 = **100** | the 100th worst fake day | 4,1% | Rp409.000 |
+| ES 99% | | average of the 100 worst | 4,7% | Rp469.000 |
+
+Almost the same as method 2, as expected: the slips came from the hill. The worst fake day
+is only −7,56%, and only **3 of 10.000** fake days are worse than −6% (the real notebook:
+**8 of 1.198**). The bell-curve jar has almost no crash days.
+
+The **seed** (42) is the starting number for the random drawing: the same seed gives the same
+fake notebook, so the same answer every run. 10.000 slips give a steady answer; with only
+1.000 the 99% VaR wobbles between 4,0% and 4,4% depending on the seed.
+
+**3b. Real slips** (an experiment, not in `quant-risk`): the jar holds copies of BBCA's 1.198
+real days. Draw 10.000 of them (seed 42) and read the fake notebook like method 1:
+
+| | Bad days | Read off | Result | On Rp10 juta | Real notebook |
+|---|---|---|---|---|---|
+| VaR 95% | 5% of 10.000 = **500** | the 500th worst fake day | 2,5% | Rp250.000 | Rp252.000 |
+| ES 95% | | average of the 500 worst | 3,7% | Rp370.000 | Rp384.000 |
+| VaR 99% | 1% of 10.000 = **100** | the 100th worst fake day | 4,1% | Rp407.000 | Rp460.000 |
+| ES 99% | | average of the 100 worst | **6,5%** | **Rp650.000** | **Rp689.000** |
+
+Now **63 of 10.000** fake days are worse than −6% (≈ 8 per 1.198, like the real notebook), so
+the crash days are back, and ES 99% is close to the real one. It isn't an exact copy: random
+drawing picks some real days more often than others, so the numbers wobble a little (VaR 99%
+4,1% vs the real 4,6%). Same machine, different jar, different answer: Monte Carlo is only as
+good as what's in the jar.
+
+**Why use the machine at all?** For one stock and one day it adds nothing. It's for questions
+no notebook can answer: "what could I lose over the **next 10 days**?" (draw 10 slips in a
+row, add up, repeat 10.000 times), or "what if I own **5 stocks together**?" (draw a slip for
+each at once). That's Phase 2.
+
+### Side by side (BBCA, loss on Rp10 juta)
+
+| Method | VaR 95% | ES 95% | VaR 99% | **ES 99%** |
+|---|---|---|---|---|
+| **1. Real notebook** (history) | Rp252.000 | Rp384.000 | Rp460.000 | **Rp689.000** |
+| **2. Summary + hill** (bell curve) | Rp283.000 | Rp355.000 | Rp401.000 | Rp459.000 |
+| **3a. Fake notebook, bell slips** (Monte Carlo) | Rp288.000 | Rp360.000 | Rp409.000 | Rp469.000 |
+| **3b. Fake notebook, real slips** | Rp250.000 | Rp370.000 | Rp407.000 | Rp650.000 |
+
+- Rows 2 and 3a are the same idea (the hill), so the same answers.
+- Rows 1 and 3b use real days, so they see the crashes.
+- For "how bad can a crash get", trust the real notebook. The hill makes BBCA look **safer than
+  it is**. `quant-risk` prints "⚠ fat tails" when the real ES 99% is ≥ 1,2× the bell curve's.
+
+### The four methods, each in plain words
+
+They differ in only two things: **where the days come from**, and **how you read them**.
+
+| | What you have | What you do | Picture | Blind spot |
+|---|---|---|---|---|
+| **1. Real notebook** | the 1.198 real days | sort, read off the bad ones | reading your **actual diary** | only knows the past: nothing worse than −14,81% can appear |
+| **2. Summary + hill** | only 2 numbers (average, typical move) | no sorting: a **formula** (2,326 × 1,72%) | someone **describes** your diary in one sentence; you guess the rest | the hill doesn't believe in crashes → underestimates them |
+| **3a. Bell slips** | the same 2 numbers | a **printer** invents 10.000 days on the hill, then sort and read off | a **made-up diary** written from the description | the same as 2: the printed days almost never crash |
+| **3b. Real slips** | the 1.198 real days, photocopied | draw and put back 10.000 times, then sort and read off | **shuffling** the real diary's pages | the same as 1: can't invent anything worse than what happened |
+
+**The pattern:** the **source of the days** decides the answer (real days → 1 and 3b ≈
+Rp689.000 / Rp650.000; the hill → 2 and 3a ≈ Rp459.000 / Rp469.000). Monte Carlo (3a, 3b) is
+only the **how**: it takes on the strengths and weaknesses of whatever it's fed.
+
+### Bell slips vs real slips
+
+Both jars work the same way (draw, write down, put back, 10.000 times). Only the slips differ:
+
+| | Bell-curve jar | Real jar |
+|---|---|---|
+| The slips are | **made-up** numbers printed from 2 numbers | **copies of real** BBCA days |
+| Example slips | +0,53%  −1,79%  +1,30% ... (never happened) | −1,67% (20 Dec 2021) ... −14,81% (16 Oct 2026) |
+| Chance a slip is worse than −6% | ~3 in 10.000 (0,03%) | **8 in 1.198 (0,67%)**, 22× more |
+| Out of 10.000 draws, worse than −6% | 3 | **63** |
+| ES 99% on Rp10 juta | Rp469.000 | **Rp650.000** |
+| ✅ Good | can create **new** days that never happened | keeps the **real crashes** and real shape |
+| ❌ Weak | **misses crashes** (fat tails) | never goes beyond the worst day already seen |
+
+Bell slips = a **printer** following a recipe; real slips = **photocopies** of the notebook,
+shuffled. Official names: *parametric Monte Carlo* and *bootstrap* (or *historical
+simulation*). `quant-risk` uses the bell-curve jar; the real jar was an experiment.
+
+### The formulas behind method 2 and 3 (for later)
+
+```
+bell-curve VaR = z × σ − average day        z = 1,645 (95%), 2,326 (99%)
+bell-curve ES  = c × σ − average day        c = φ(z) ÷ (1 − level) = 2,063 (95%), 2,665 (99%)
+                 φ(z) = e^(−z²/2) ÷ √(2π)   (the height of the hill at z)
+Monte Carlo fake day = average day + σ × Z  Z = a random number from the standard hill
+```
+
+Example: VaR 99% = 2,326 × 1,7245% − 0,0057% = **4,01%**.
+φ(2,326) = e^(−2,706) ÷ 2,5066 = 0,02665 → c = 0,02665 ÷ 0,01 = **2,665**.
+A fake day with Z = −2,1: 0,0057% + 1,7245% × (−2,1) = **−3,62%**.
+
+**Code:** `var_parametric()`, `es_parametric()`, `simulate_days()`, `var_monte_carlo()` in
+[src/quant/risk.py](../src/quant/risk.py)
+
+---
+
+## Coming next
+
+Added here as each step is built (see [progress.md](progress.md)):
+
+- **VaR backtest / Kupiec test** (step 1f): is the VaR honest? Count how often the real
+  loss broke the VaR line, and test whether that's "1 in 20" or too many.

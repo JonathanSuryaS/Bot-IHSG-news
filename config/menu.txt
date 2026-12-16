@@ -9,6 +9,9 @@
 /analysis weekly BBCA — analisis mingguan + chart
 /analysis monthly TLKM — analisis bulanan
 (kode saham apa saja, contoh BMRI, GOTO)
+/risiko BBCA — risiko 5 tahun: naik-turun, penurunan terdalam, hari buruk, Sharpe
+/risiko BBCA 10 — risiko 10 tahun
+(IHSG + saham IDX80, dari database harga)
 
 🏦 Fundamental & valuasi
 /fundamental BBRI — laporan keuangan 4 tahun + tren
