@@ -1,0 +1,46 @@
+# Bank Indonesia policy rate (BI-Rate; called BI 7-Day Reverse Repo Rate until
+# 21 Dec 2023). One line per change: the rate applies from that date until the
+# next change. Used as the risk-free rate for Sharpe and Sortino
+# (src/quant/risk.py): each trading day gets the rate in force that day.
+#
+# Add a line after every BI change (monthly Rapat Dewan Gubernur, RDG).
+# Collected 17 Dec 2026, reviewed by the user. Rate levels are confirmed by the
+# sources below; days marked "date from memory" were not seen in a source and
+# may be off by a few days (negligible for multi-year Sharpe ratios).
+#
+# Sources:
+#   Kontan BI rate table      https://pusatdata.kontan.co.id/makroekonomi/bi_rate
+#   Pintu                     https://pintu.co.id/news/295502-apa-itu-bi-rate
+#   Tempo                     https://www.tempo.co/data/data/apakah-kenaikan-bi-rate-dapat-memengaruhi-indeks-keyakinan-konsumen--991234
+#   Kompas, 2025 cuts         https://money.kompas.com/read/2025/12/26/120000526/kaleidoskop-2025--bi-rate-turun-dari-6-persen-ke-4-75-persen?page=all
+#   CNBC, Sep 2025            https://www.cnbcindonesia.com/market/20250917131957-17-667751/breaking-bi-rate-dipangkas-25-bps-menjadi-475
+#   CNN Indonesia, May 2026   https://www.cnnindonesia.com/ekonomi/20260520142854-78-1360415/bank-indonesia-naikkan-bi-rate-ke-525-persen-mei-2026
+#   CNBC, 9 Jun 2026          https://www.cnbcindonesia.com/market/20260609123246-17-741348/breaking-news-bi-rate-naik-25-basis-poin-jadi-550
+#   CNN Indonesia, 18 Jun 2026 https://www.cnnindonesia.com/ekonomi/20260618143411-78-1370442/bi-rate-naik-25-bps-lagi-jadi-575-persen-per-18-juni
+#   Antara, Nov 2026          https://sumbar.antaranews.com/berita/790451/bi-naikkan-bunga-acuan-25-bps-ke-level-6-persen-pada-rdg-november
+#   CNBC, Dec 2026            https://www.cnbcindonesia.com/market/20261216132552-17-794738/breaking-bi-rate-naik-25-bps-menjadi-625
+#
+# Not covered yet: before 18 Feb 2021. Sharpe/Sortino over longer periods only
+# use the days from the first line on.
+
+changes:   # rate in percent per year
+  - {date: 2021-02-18, rate: 3.50}
+  - {date: 2022-08-23, rate: 3.75}
+  - {date: 2022-09-22, rate: 4.25}   # date from memory
+  - {date: 2022-10-20, rate: 4.75}   # date from memory
+  - {date: 2022-11-17, rate: 5.25}   # date from memory
+  - {date: 2022-12-22, rate: 5.50}   # date from memory
+  - {date: 2023-01-19, rate: 5.75}   # date from memory
+  - {date: 2023-10-19, rate: 6.00}
+  - {date: 2024-04-24, rate: 6.25}
+  - {date: 2024-09-18, rate: 6.00}
+  - {date: 2025-01-15, rate: 5.75}   # date from memory
+  - {date: 2025-05-21, rate: 5.50}   # date from memory
+  - {date: 2025-07-16, rate: 5.25}   # date from memory
+  - {date: 2025-08-20, rate: 5.00}   # date from memory
+  - {date: 2025-09-17, rate: 4.75}
+  - {date: 2026-05-20, rate: 5.25}   # +0,50 at once
+  - {date: 2026-06-09, rate: 5.50}   # extra mid-month meeting
+  - {date: 2026-06-18, rate: 5.75}
+  - {date: 2026-11-18, rate: 6.00}
+  - {date: 2026-12-16, rate: 6.25}

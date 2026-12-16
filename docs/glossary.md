@@ -3,7 +3,9 @@
 Plain definitions of the market and finance terms used in this project, with
 the Indonesian term where one is common. For ratio formulas with worked
 examples, ask the bot: `/formula ROE`, `/formula PBV`, ... (text in
-[config/formulas.yaml](../config/formulas.yaml)).
+[config/formulas.yaml](../config/formulas.yaml)). For the quant calculations
+(returns, volatility, drawdown, beta, ...) with worked examples, see
+[formulas.md](formulas.md).
 
 Sections follow the order of [plan.md](plan.md): market basics first, then
 the terms each phase adds.
@@ -160,6 +162,7 @@ Used by `/valuasi`.
 | **Sharpe ratio** | Rasio Sharpe | (Return − risk-free rate) ÷ volatility: return per unit of risk | — |
 | **Sortino ratio** | Rasio Sortino | Like Sharpe but only counts downside swings as risk | — |
 | **Correlation** | Korelasi | From −1 to +1: how much two stocks move together | BBRI and BMRI: high |
+| **R² (R-squared)** | Koefisien determinasi | Correlation squared: the share of a stock's swinging explained by the market (or by several inputs). 1 − R² is the stock's own part | BBCA: 0,65² = 0,42 → 42% market |
 | **Covariance** | Kovarians | Correlation × both volatilities. The building block of portfolio risk | — |
 
 ---

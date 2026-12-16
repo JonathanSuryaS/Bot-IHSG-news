@@ -3,7 +3,8 @@
     uv run quant-risk BBRI        # last 5 years
     uv run quant-risk BBRI 10     # last 10 years
 
-So far: returns, volatility (1a), drawdown and beta (1b). Sharpe and VaR come next.
+So far: returns, volatility (1a), drawdown and beta (1b), Sharpe and Sortino
+against the BI rate (1c). VaR comes next. Formulas explained: docs/formulas.md.
 
 Two rules that every number here follows:
 - Prices come from prices_clean (bad days already left out), never raw prices.
@@ -113,13 +114,90 @@ def beta(stock_returns: pd.Series, market_returns: pd.Series) -> tuple[float, fl
     return float(stock.cov(market) / market.var()), float(stock.corr(market))
 
 
+# ---------- risk-free rate, Sharpe, Sortino ----------
+
+def load_bi_rate(path=None) -> pd.Series:
+    """BI rate history from config/bi_rate.yaml: date of each change -> rate per
+    year as a fraction (6.25% -> 0.0625)."""
+    import yaml
+
+    from quant import CONFIG_DIR
+
+    raw = yaml.safe_load((path or CONFIG_DIR / "bi_rate.yaml").read_text())["changes"]
+    rates = pd.Series({pd.Timestamp(c["date"]): c["rate"] / 100 for c in raw})
+    return rates.sort_index()
+
+
+def risk_free_daily(dates: pd.DatetimeIndex, rate_changes: pd.Series) -> pd.Series:
+    """The risk-free return for each trading day: the BI rate in force that day
+    (the last change on or before it) / TRADING_DAYS. NaN before the first change."""
+    in_force = rate_changes.reindex(rate_changes.index.union(dates)).ffill().reindex(dates)
+    return in_force / TRADING_DAYS
+
+
+def sharpe(returns: pd.Series, rf_daily: pd.Series) -> float:
+    """Extra return over the risk-free rate, per unit of ALL swings, per year:
+    mean(return - rf) / std(return - rf) x sqrt(TRADING_DAYS)."""
+    excess = (returns - rf_daily.reindex(returns.index)).dropna()
+    return float(excess.mean() / excess.std(ddof=1) * math.sqrt(TRADING_DAYS))
+
+
+def sortino(returns: pd.Series, rf_daily: pd.Series) -> float:
+    """Like Sharpe, but only the DOWN swings count as risk:
+    mean(excess) / downside deviation x sqrt(TRADING_DAYS),
+    downside deviation = sqrt(mean of (min(excess, 0))^2) over all days."""
+    excess = (returns - rf_daily.reindex(returns.index)).dropna()
+    downside = math.sqrt((excess.clip(upper=0) ** 2).mean())
+    return float(excess.mean() / downside * math.sqrt(TRADING_DAYS))
+
+
 # ---------- command ----------
 
 USAGE = "usage: uv run quant-risk CODE [YEARS]   e.g. quant-risk BBRI   or   quant-risk BBRI 10"
 
 
+INVEST = 10_000_000   # the example amount in the explanations (Rp10 juta), as in docs/formulas.md
+MONTHS = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split()
+
+
+def num(x: float, decimals: int = 1, sign: bool = False) -> str:
+    """Indonesian style: 1.198 (thousands) and 26,8 (decimals)."""
+    s = f"{x:{'+' if sign else ''},.{decimals}f}"
+    return s.replace(",", "_").replace(".", ",").replace("_", ".").replace("-", "−")
+
+
 def pct(x: float, decimals: int = 1, sign: bool = False) -> str:
-    return f"{x * 100:{'+' if sign else ''}.{decimals}f}%"
+    return num(x * 100, decimals, sign) + "%"
+
+
+def rupiah(x: float) -> str:
+    if abs(x) >= 1_000_000:
+        return f"Rp{num(x / 1_000_000, 2).removesuffix(',00')} juta"
+    return f"Rp{num(round(x, -3), 0)}"
+
+
+def day(ts) -> str:
+    return f"{ts.day} {MONTHS[ts.month - 1]} {ts.year}"
+
+
+def sharpe_verdict(s: float) -> str:
+    if s < 0:
+        return "✗ a risk-free BI-rate investment did better"
+    if s < 0.5:
+        return "weak: only a little extra return for the risk"
+    if s < 1:
+        return "decent: the risk paid off"
+    return "very good: the risk paid off well"
+
+
+def sortino_note(sh: float, so: float) -> str:
+    if sh > 0 and so > 1.3 * sh:
+        return "higher than Sharpe: many of its big swings were UP"
+    return "same story, counting only the down days"
+
+
+def row(label: str, value: str, note: str = "") -> None:
+    print(f"  {label:<16}{value:>8}    {note}".rstrip())
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -143,23 +221,66 @@ def main(argv: list[str] | None = None) -> int:
     bench_prices, _ = load_prices(BENCHMARK, years, engine)
     bench_returns = daily_returns(bench_prices, calendar)
     _, bench_vol = volatility(bench_returns)
+    is_bench = code == BENCHMARK
 
-    print(f"{code} · {years} years ({prices.index[0].date()} → {prices.index[-1].date()}) · from prices_clean")
-    print(f"daily returns   {len(returns):,} used, {dropped} dropped (they span skipped trading days)")
-    print(f"average day     {pct(returns.mean(), 2, sign=True)}")
-    print(f"volatility      {pct(day_vol, 2)} per day · {pct(year_vol)} per year   ({BENCHMARK} {pct(bench_vol)})")
+    print(f"{code} · last {years} years ({day(prices.index[0])} → {day(prices.index[-1])})"
+          f" · {num(len(returns), 0)} trading days")
+    if dropped:
+        print(f"  ({dropped} days skipped: their return would span a missing or flagged price)")
+
+    print("\nHOW MUCH IT SWINGS")
+    row("Normal day", f"±{pct(day_vol, 2)}", f"≈ ±{rupiah(day_vol * INVEST)} on {rupiah(INVEST)}")
+    ratio = year_vol / bench_vol
+    if is_bench:
+        vs = "the market itself"
+    elif ratio >= 1.1:
+        vs = f"{num(ratio)}× bumpier than {BENCHMARK} ({pct(bench_vol)})"
+    elif ratio <= 0.9:
+        vs = f"calmer than {BENCHMARK} ({pct(bench_vol)})"
+    else:
+        vs = f"about as bumpy as {BENCHMARK} ({pct(bench_vol)})"
+    row("Per year", pct(year_vol), vs)
     rolling = rolling_volatility(returns)
     if len(rolling):
-        lo, hi = rolling.idxmin(), rolling.idxmax()
-        print(f"last {ROLLING_DAYS} days    {pct(rolling.iloc[-1])} per year   "
-              f"(lowest {pct(rolling[lo])} in {lo:%Y-%m}, highest {pct(rolling[hi])} in {hi:%Y-%m})")
+        now, now_ratio = rolling.iloc[-1], rolling.iloc[-1] / year_vol
+        if now_ratio >= 1.5:
+            note = f"⚠ storm: {num(now_ratio)}× its normal swing"
+        elif now_ratio <= 0.67:
+            note = f"calm: {num(now_ratio)}× its normal swing"
+        else:
+            note = f"about normal ({num(now_ratio)}× its usual swing)"
+        if now >= 0.95 * rolling.max():
+            note += f", near its {years}-year high ({pct(rolling.max())})"
+        elif now <= 1.05 * rolling.min():
+            note += f", near its {years}-year low ({pct(rolling.min())})"
+        row(f"Last {ROLLING_DAYS} days", pct(now), note)
 
     dd = drawdown(prices)
-    status = f"recovered {dd.recovered.date()}" if dd.recovered is not None else "not recovered yet"
-    print(f"max drawdown    {pct(dd.depth)}  (peak {dd.peak.date()} → bottom {dd.bottom.date()}, {status})")
-    print(f"below peak now  {pct(dd.current)}")
-    b, corr = beta(returns, bench_returns)
-    print(f"beta vs {BENCHMARK}    {b:.2f}   (correlation {corr:.2f})")
+    print("\nWORST FALL")
+    status = f"recovered {day(dd.recovered)}" if dd.recovered is not None else "not recovered"
+    row("Max drawdown", pct(dd.depth), f"peak {day(dd.peak)} → bottom {day(dd.bottom)}, {status}")
+    row("", "", f"{rupiah(INVEST)} at the peak → {rupiah(INVEST * (1 + dd.depth))} at the bottom")
+    if dd.current < 0:
+        needed = 1 / (1 + dd.current) - 1
+        row("Below peak now", pct(dd.current),
+            f"bought at the peak = {rupiah(INVEST * (1 + dd.current))} today (needs {pct(needed, 0, sign=True)} to get back)")
+    else:
+        row("Below peak now", pct(0), "at its highest price of the period")
+
+    if not is_bench:
+        b, corr = beta(returns, bench_returns)
+        print(f"\nLINK TO THE MARKET ({BENCHMARK})")
+        row("Beta", num(b, 2), f"{BENCHMARK} −10% → {code} about {pct(-0.1 * b)}")
+        row("Correlation", num(corr, 2), f"~{round(corr * corr * 100)}% of its daily moves are just \"the market moving\"")
+
+    rf = risk_free_daily(pd.DatetimeIndex(returns.index), load_bi_rate())
+    known = rf.dropna()
+    if len(known) > 1:
+        since = "" if len(known) == len(rf) else f", from {day(known.index[0])} when our BI rate history starts"
+        print(f"\nWAS THE RISK WORTH IT?  (vs BI rate, avg {pct(known.mean() * TRADING_DAYS)} per year{since})")
+        sh, so = sharpe(returns, rf), sortino(returns, rf)
+        row("Sharpe", num(sh, 2), sharpe_verdict(sh))
+        row("Sortino", num(so, 2), sortino_note(sh, so))
     return 0
 
 
