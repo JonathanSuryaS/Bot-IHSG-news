@@ -856,9 +856,20 @@ fake notebook, so the same answer every run. 10.000 slips give a steady answer; 
 1.000 the 99% VaR wobbles between 4,0% and 4,4% depending on the seed.
 
 **3b. Real slips** (an experiment, not in `quant-risk`): the jar holds copies of BBCA's 1.198
-real days. Now **63 of 10.000** fake days are worse than −6% (≈ 8 per 1.198, like the real
-notebook), and ES 99% = **6,5%** (Rp650.000), close to the real 6,9%. Same machine, different
-jar, different answer: Monte Carlo is only as good as what's in the jar.
+real days. Draw 10.000 of them (seed 42) and read the fake notebook like method 1:
+
+| | Bad days | Read off | Result | On Rp10 juta | Real notebook |
+|---|---|---|---|---|---|
+| VaR 95% | 5% of 10.000 = **500** | the 500th worst fake day | 2,5% | Rp250.000 | Rp252.000 |
+| ES 95% | | average of the 500 worst | 3,7% | Rp370.000 | Rp384.000 |
+| VaR 99% | 1% of 10.000 = **100** | the 100th worst fake day | 4,1% | Rp407.000 | Rp460.000 |
+| ES 99% | | average of the 100 worst | **6,5%** | **Rp650.000** | **Rp689.000** |
+
+Now **63 of 10.000** fake days are worse than −6% (≈ 8 per 1.198, like the real notebook), so
+the crash days are back, and ES 99% is close to the real one. It isn't an exact copy: random
+drawing picks some real days more often than others, so the numbers wobble a little (VaR 99%
+4,1% vs the real 4,6%). Same machine, different jar, different answer: Monte Carlo is only as
+good as what's in the jar.
 
 **Why use the machine at all?** For one stock and one day it adds nothing. It's for questions
 no notebook can answer: "what could I lose over the **next 10 days**?" (draw 10 slips in a
@@ -872,12 +883,45 @@ each at once). That's Phase 2.
 | **1. Real notebook** (history) | Rp252.000 | Rp384.000 | Rp460.000 | **Rp689.000** |
 | **2. Summary + hill** (bell curve) | Rp283.000 | Rp355.000 | Rp401.000 | Rp459.000 |
 | **3a. Fake notebook, bell slips** (Monte Carlo) | Rp288.000 | Rp360.000 | Rp409.000 | Rp469.000 |
-| **3b. Fake notebook, real slips** | Rp250.000 | — | Rp407.000 | Rp650.000 |
+| **3b. Fake notebook, real slips** | Rp250.000 | Rp370.000 | Rp407.000 | Rp650.000 |
 
 - Rows 2 and 3a are the same idea (the hill), so the same answers.
 - Rows 1 and 3b use real days, so they see the crashes.
 - For "how bad can a crash get", trust the real notebook. The hill makes BBCA look **safer than
   it is**. `quant-risk` prints "⚠ fat tails" when the real ES 99% is ≥ 1,2× the bell curve's.
+
+### The four methods, each in plain words
+
+They differ in only two things: **where the days come from**, and **how you read them**.
+
+| | What you have | What you do | Picture | Blind spot |
+|---|---|---|---|---|
+| **1. Real notebook** | the 1.198 real days | sort, read off the bad ones | reading your **actual diary** | only knows the past: nothing worse than −14,81% can appear |
+| **2. Summary + hill** | only 2 numbers (average, typical move) | no sorting: a **formula** (2,326 × 1,72%) | someone **describes** your diary in one sentence; you guess the rest | the hill doesn't believe in crashes → underestimates them |
+| **3a. Bell slips** | the same 2 numbers | a **printer** invents 10.000 days on the hill, then sort and read off | a **made-up diary** written from the description | the same as 2: the printed days almost never crash |
+| **3b. Real slips** | the 1.198 real days, photocopied | draw and put back 10.000 times, then sort and read off | **shuffling** the real diary's pages | the same as 1: can't invent anything worse than what happened |
+
+**The pattern:** the **source of the days** decides the answer (real days → 1 and 3b ≈
+Rp689.000 / Rp650.000; the hill → 2 and 3a ≈ Rp459.000 / Rp469.000). Monte Carlo (3a, 3b) is
+only the **how**: it takes on the strengths and weaknesses of whatever it's fed.
+
+### Bell slips vs real slips
+
+Both jars work the same way (draw, write down, put back, 10.000 times). Only the slips differ:
+
+| | Bell-curve jar | Real jar |
+|---|---|---|
+| The slips are | **made-up** numbers printed from 2 numbers | **copies of real** BBCA days |
+| Example slips | +0,53%  −1,79%  +1,30% ... (never happened) | −1,67% (20 Dec 2021) ... −14,81% (16 Oct 2026) |
+| Chance a slip is worse than −6% | ~3 in 10.000 (0,03%) | **8 in 1.198 (0,67%)**, 22× more |
+| Out of 10.000 draws, worse than −6% | 3 | **63** |
+| ES 99% on Rp10 juta | Rp469.000 | **Rp650.000** |
+| ✅ Good | can create **new** days that never happened | keeps the **real crashes** and real shape |
+| ❌ Weak | **misses crashes** (fat tails) | never goes beyond the worst day already seen |
+
+Bell slips = a **printer** following a recipe; real slips = **photocopies** of the notebook,
+shuffled. Official names: *parametric Monte Carlo* and *bootstrap* (or *historical
+simulation*). `quant-risk` uses the bell-curve jar; the real jar was an experiment.
 
 ### The formulas behind method 2 and 3 (for later)
 
