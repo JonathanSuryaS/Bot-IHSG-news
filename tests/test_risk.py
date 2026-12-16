@@ -131,3 +131,42 @@ def test_sharpe_verdicts():
     assert sharpe_verdict(0.3).startswith("weak")
     assert sharpe_verdict(0.7).startswith("decent")
     assert sharpe_verdict(1.2).startswith("very good")
+
+
+# ---------- step 1d: Value at Risk and Expected Shortfall ----------
+
+from quant.risk import (es_parametric, expected_shortfall, var_historical,
+                        var_monte_carlo, var_parametric)
+
+# 100 made-up days: -5,0%, -4,9%, ..., +4,9% (sorted, so the worst are easy to see)
+HUNDRED_DAYS = pd.Series([(i - 50) / 1000 for i in range(100)])
+
+
+# Test 13: 5% of 100 days = the 5 worst: -5,0 -4,9 -4,8 -4,7 -4,6
+def test_historical_var_and_expected_shortfall():
+    assert var_historical(HUNDRED_DAYS, 0.95) == pytest.approx(0.046)        # 5th worst day
+    assert expected_shortfall(HUNDRED_DAYS, 0.95) == pytest.approx(0.048)    # average of the 5
+    assert var_historical(HUNDRED_DAYS, 0.99) == pytest.approx(0.050)        # 1% = the worst day
+    assert expected_shortfall(HUNDRED_DAYS, 0.99) == pytest.approx(0.050)
+
+
+# Test 14: bell curve: average 0, volatility 2,01% -> VaR 1,645 x 2,01% = 3,31%, ES 2,063 x 2,01% = 4,15%
+def test_parametric_var_and_es():
+    swings = pd.Series([0.02, -0.02] * 50)                 # std (n - 1) = 2,01%
+    assert var_parametric(swings, 0.95) == pytest.approx(0.0331, abs=1e-4)
+    assert es_parametric(swings, 0.95) == pytest.approx(0.0415, abs=1e-4)
+
+
+# Test 15: Monte Carlo draws from the same bell curve, so it lands near the parametric answer,
+# and the fixed seed makes it repeatable
+def test_monte_carlo_close_to_bell_curve_and_repeatable():
+    r = daily_returns(PRICES, CALENDAR)
+    assert var_monte_carlo(r, 0.95) == pytest.approx(var_parametric(r, 0.95), rel=0.05)
+    assert var_monte_carlo(r, 0.95) == var_monte_carlo(r, 0.95)
+
+
+# Test 16: the average of the worst days can never be smaller than the cut-off
+def test_expected_shortfall_at_least_var():
+    for level in (0.90, 0.95, 0.99):
+        assert expected_shortfall(HUNDRED_DAYS, level) >= var_historical(HUNDRED_DAYS, level)
+        assert es_parametric(HUNDRED_DAYS, level) >= var_parametric(HUNDRED_DAYS, level)

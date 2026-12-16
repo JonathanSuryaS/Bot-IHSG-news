@@ -4,7 +4,8 @@
     uv run quant-risk BBRI 10     # last 10 years
 
 So far: returns, volatility (1a), drawdown and beta (1b), Sharpe and Sortino
-against the BI rate (1c). VaR comes next. Formulas explained: docs/formulas.md.
+against the BI rate (1c), Value at Risk and Expected Shortfall (1d).
+Formulas explained: docs/formulas.md.
 
 Two rules that every number here follows:
 - Prices come from prices_clean (bad days already left out), never raw prices.
@@ -18,6 +19,7 @@ from __future__ import annotations
 import math
 import sys
 from dataclasses import dataclass
+from statistics import NormalDist
 
 import pandas as pd
 
@@ -151,6 +153,61 @@ def sortino(returns: pd.Series, rf_daily: pd.Series) -> float:
     return float(excess.mean() / downside * math.sqrt(TRADING_DAYS))
 
 
+# ---------- Value at Risk and Expected Shortfall ----------
+# All four return a LOSS as a positive fraction: 0.026 = "lose 2,6% of the money".
+# level 0.95 = "1 day in 20", 0.99 = "1 day in 100". One-day horizon.
+
+MC_DAYS = 10_000   # simulated days for Monte Carlo
+MC_SEED = 42       # fixed, so the same data always gives the same result
+
+
+def _worst_count(n: int, level: float) -> int:
+    """How many days make up the worst (1 - level) share: 5% of 1.198 days -> 60."""
+    return max(1, math.ceil(round(n * (1 - level), 9)))
+
+
+def var_historical(returns: pd.Series, level: float = 0.95) -> float:
+    """Real history: sort the days from worst; VaR is the loss on the k-th worst day,
+    k = n x (1 - level). "On 1 day in 20 you lose at least this much"."""
+    worst = returns.sort_values().iloc[: _worst_count(len(returns), level)]
+    return float(-worst.iloc[-1])
+
+
+def expected_shortfall(returns: pd.Series, level: float = 0.95) -> float:
+    """The AVERAGE loss over those k worst days: "and when it happens, this is how bad"."""
+    worst = returns.sort_values().iloc[: _worst_count(len(returns), level)]
+    return float(-worst.mean())
+
+
+def var_parametric(returns: pd.Series, level: float = 0.95) -> float:
+    """Bell-curve assumption: VaR = z x volatility - average day, with z = 1,645 (95%)
+    or 2,326 (99%) from the normal distribution."""
+    z = NormalDist().inv_cdf(level)
+    return float(z * returns.std(ddof=1) - returns.mean())
+
+
+def es_parametric(returns: pd.Series, level: float = 0.95) -> float:
+    """Bell-curve Expected Shortfall: volatility x pdf(z) / (1 - level) - average day
+    (2,063 x volatility at 95%, 2,665 x at 99%)."""
+    nd = NormalDist()
+    z = nd.inv_cdf(level)
+    return float(returns.std(ddof=1) * nd.pdf(z) / (1 - level) - returns.mean())
+
+
+def simulate_days(returns: pd.Series, days: int = MC_DAYS, seed: int = MC_SEED) -> pd.Series:
+    """Monte Carlo: `days` random bell-curve days with the stock's average and volatility.
+    Read VaR / ES off them like history. Only as good as the assumed curve."""
+    import numpy as np
+
+    rng = np.random.default_rng(seed)
+    return pd.Series(rng.normal(returns.mean(), returns.std(ddof=1), days))
+
+
+def var_monte_carlo(returns: pd.Series, level: float = 0.95,
+                    days: int = MC_DAYS, seed: int = MC_SEED) -> float:
+    return var_historical(simulate_days(returns, days, seed), level)
+
+
 # ---------- command ----------
 
 USAGE = "usage: uv run quant-risk CODE [YEARS]   e.g. quant-risk BBRI   or   quant-risk BBRI 10"
@@ -272,6 +329,26 @@ def main(argv: list[str] | None = None) -> int:
         print(f"\nLINK TO THE MARKET ({BENCHMARK})")
         row("Beta", num(b, 2), f"{BENCHMARK} −10% → {code} about {pct(-0.1 * b)}")
         row("Correlation", num(corr, 2), f"~{round(corr * corr * 100)}% of its daily moves are just \"the market moving\"")
+
+    print(f"\nA BAD DAY  (one day, on {rupiah(INVEST)}, from real history)")
+    for level, label in ((0.95, "1 day in 20"), (0.99, "1 day in 100")):
+        v, es = var_historical(returns, level), expected_shortfall(returns, level)
+        row(label, pct(-v), f"lose at least {rupiah(v * INVEST)}   (VaR {level:.0%})")
+        row("", pct(-es), f"on those days, average loss {rupiah(es * INVEST)}   (Expected Shortfall)")
+    sim = simulate_days(returns)
+    print(f"  {'By method':<16}{'VaR 95%':>8}  {'VaR 99%':>8}  {'ES 99%':>8}")
+    for name, v95, v99, es99, note in (
+        ("  history", var_historical(returns), var_historical(returns, 0.99),
+         expected_shortfall(returns, 0.99), "the real days"),
+        ("  bell curve", var_parametric(returns), var_parametric(returns, 0.99),
+         es_parametric(returns, 0.99), "assumes no extreme days"),
+        ("  Monte Carlo", var_historical(sim), var_historical(sim, 0.99),
+         expected_shortfall(sim, 0.99), f"{num(MC_DAYS, 0)} simulated bell-curve days"),
+    ):
+        print(f"  {name:<16}{pct(-v95):>8}  {pct(-v99):>8}  {pct(-es99):>8}    {note}")
+    ratio = expected_shortfall(returns, 0.99) / es_parametric(returns, 0.99)
+    if ratio >= 1.2:
+        print(f"  ⚠ fat tails: its real worst days averaged {num(ratio)}× worse than a bell curve says")
 
     rf = risk_free_daily(pd.DatetimeIndex(returns.index), load_bi_rate())
     known = rf.dropna()

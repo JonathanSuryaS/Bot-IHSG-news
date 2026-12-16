@@ -8,9 +8,10 @@ Ratio formulas (ROE, PBV, ...) are in the bot: `/formula ROE`.
 Real numbers: last 5 years (Dec 2021 → Dec 2026), from `prices_clean`, via `uv run quant-risk CODE`.
 Numbers use Indonesian style: 29,6% = twenty-nine point six percent.
 
-`quant-risk` prints these in 4 sections: **How much it swings** (volatility, rolling
-volatility), **Worst fall** (drawdown), **Link to the market** (beta, correlation) and
-**Was the risk worth it?** (Sharpe, Sortino), each with a plain-language note.
+`quant-risk` prints these in 5 sections: **How much it swings** (volatility, rolling
+volatility), **Worst fall** (drawdown), **Link to the market** (beta, correlation),
+**A bad day** (VaR, Expected Shortfall) and **Was the risk worth it?** (Sharpe, Sortino),
+each with a plain-language note.
 
 Every section ends with **What it means for your money**, using one story: you put
 **Rp10.000.000 into BBRI**.
@@ -27,6 +28,8 @@ Every section ends with **What it means for your money**, using one story: you p
 - [Risk-free rate](#risk-free-rate)
 - [Sharpe ratio](#sharpe-ratio)
 - [Sortino ratio](#sortino-ratio)
+- [VaR and Expected Shortfall](#var-and-expected-shortfall)
+- [Three ways to get them: notebook, summary, fake notebook](#three-ways-to-get-them-notebook-summary-fake-notebook)
 - [Coming next](#coming-next)
 
 ---
@@ -622,9 +625,281 @@ Frank Sortino.
 
 ---
 
+## VaR and Expected Shortfall
+
+**Answers:** on a bad day, how much of my money could I lose?
+
+- **VaR (Value at Risk):** "on bad days you lose **at least** this much".
+- **ES (Expected Shortfall):** "and on those bad days you lose **this much on average**".
+  Also called CVaR.
+
+```
+k   = ⌈ number of days × (1 − level) ⌉     how many "bad days" (⌈ ⌉ = round UP)
+VaR = the loss on the k-th worst day        (the LEAST bad of the bad days)
+ES  = the average loss of the k worst days
+```
+
+**Level:** 95% = "1 day in 20" (about **once a month**), 99% = "1 day in 100"
+(**2–3 times a year**). Both count **trading** days (241 a year), and both are about **one
+day**, not a year.
+
+**In one line:** sort the days from worst, count off the worst 5% (or 1%), look at the least
+bad of them (VaR), and average them (ES).
+
+### A tiny version first: 40 days
+
+A stock held for 40 days, sorted from worst. The bottom of the list:
+
+```
+ 1st worst   −6,0%   ┐
+ 2nd worst   −3,0%   ┘ ← 5% of 40 = 2 bad days
+ 3rd worst   −1,5%
+ ...  (37 more)
+```
+
+- k = ⌈ 40 × 0,05 ⌉ = **2**
+- **VaR 95%** = the least bad of the 2 = **3,0%**. Every bad day lost 3% **or more** (−3% and
+  −6%): that's what "at least" means.
+- **ES 95%** = (6,0 + 3,0) ÷ 2 = **4,5%**
+
+### BBCA: the real notebook (last 5 years, Rp10 juta)
+
+**The notebook** = BBCA's 1.198 real days:
+
+```
+20 Dec 2021   −1,67%
+21 Dec 2021    0,00%
+22 Dec 2021   −0,68%
+...  (1.195 more lines)
+```
+
+**Sorted from worst:**
+
+```
+  1st worst   −14,81%   (16 Oct 2026)
+  2nd          −8,53%
+  ...
+ 12th          −4,60%   ← VaR 99%
+  ...
+ 60th          −2,52%   ← VaR 95%
+  ...
+1.198th       (the best day)
+```
+
+**At 95%:**
+
+1. Bad days: 1.198 × 0,05 = 59,9 → **60**
+2. **VaR** = the 60th worst = **2,52%** → 2,52% of Rp10 juta = **Rp252.000**:
+   "about once a month you lose **at least Rp252.000** in a day"
+3. **ES** = the 60 worst added up (−230,47%) ÷ 60 = **3,84%** → **Rp384.000**:
+   "and on those days you lose **Rp384.000 on average**"
+
+**At 99%:**
+
+1. Bad days: 1.198 × 0,01 = 11,98 → **12**
+2. **VaR** = the 12th worst = **4,60%** → **Rp460.000**:
+   "2–3 times a year you lose **at least Rp460.000**"
+3. **ES** = the average of the 12 worst:
+
+| # | Date | Return | # | Date | Return |
+|---|---|---|---|---|---|
+| 1 | 16 Oct 2026 | −14,81% | 7 | 28 Jan 2026 | −6,33% |
+| 2 | 8 Apr 2025 | −8,53% | 8 | 30 Jun 2026 | −6,33% |
+| 3 | 19 Oct 2026 | −6,86% | 9 | 24 Apr 2026 | −5,84% |
+| 4 | 9 May 2022 | −6,46% | 10 | 3 Jun 2026 | −5,15% |
+| 5 | 5 Jun 2026 | −6,45% | 11 | 12 May 2022 | −4,90% |
+| 6 | 29 Oct 2026 | −6,35% | 12 | 29 May 2026 | **−4,60%** ← VaR 99% |
+
+   Sum 82,61 ÷ 12 = **6,88%** → **Rp689.000**: "and on those days you lose **Rp689.000 on
+   average**". The single worst day took **Rp1,48 juta**. 9 of the 12 are in 2026.
+
+**What it says, in plain words:** about once a month BBCA has a day that takes Rp252.000 or
+more from your Rp10 juta (Rp384.000 typically); 2–3 times a year a crash day takes Rp460.000
+or more (Rp689.000 typically).
+
+### Why two levels (95% and 99%)?
+
+They answer different questions:
+
+| | 95% | 99% |
+|---|---|---|
+| How often | ~once a month | 2–3 times a year |
+| Kind of day | a **normal bad day** (a rainy day) | a **crash day** (a storm) |
+| Question | what regular loss should I be ready for? | what happens when it really goes wrong? |
+
+**The jump from 95% to 99% shows how deep the tail goes.** BBCA's VaR goes from 2,5% to 4,6%
+(1,8×). A small jump means crashes aren't much worse than ordinary bad days; a big jump means
+a trapdoor. Fund managers often use 95%; banks and regulators use stricter levels (the Basel
+bank rules: ES at 97,5%).
+
+### ES is always ≥ VaR (at the same level)
+
+VaR is the least bad of the bad days; ES is their average. Every bad day lost at least the VaR,
+so their average can't be smaller. They're equal only if all bad days are the same size (for
+example when there's just 1 bad day). **Across levels it can differ:** BBCA's ES 95% (3,8%) is
+below its VaR 99% (4,6%), because the 95% group includes 48 milder days. Compare 95% with 95%
+and 99% with 99%. (Test 16 in tests/test_risk.py checks this rule.)
+
+### Why ES and not just VaR?
+
+Two stocks with the same VaR 99% of 4,6%:
+
+| | Its 12 worst days | VaR 99% | ES 99% |
+|---|---|---|---|
+| Stock X | all between −4,6% and −5,5% | 4,6% | ~5% |
+| BBCA | −4,6% ... down to **−14,8%** | 4,6% | **6,9%** |
+
+VaR says they're equally risky. ES sees BBCA's **trapdoor**. That's why the Basel bank rules
+moved from VaR to ES.
+
+### Comparing stocks (5 years, loss on Rp10 juta)
+
+| | VaR 95% | ES 95% | VaR 99% | ES 99% | ES ÷ VaR (99%) |
+|---|---|---|---|---|---|
+| IHSG | Rp175.000 | Rp298.000 | Rp364.000 | Rp540.000 | 1,5× |
+| BBCA | Rp252.000 | Rp384.000 | Rp460.000 | Rp689.000 | 1,5× |
+| ADRO | Rp367.000 | Rp547.000 | Rp610.000 | Rp883.000 | 1,4× |
+| BKSL | Rp559.000 | Rp832.000 | Rp959.000 | Rp1,27 juta | 1,3× |
+
+Read **down** for how big the bad days are; read **ES ÷ VaR** for how deep the trapdoor is.
+If losing the ES 99% amount in one day would make you panic-sell, the stock (or the amount)
+is too much for you.
+
+### Common mistakes
+
+| ✗ Wrong | ✓ Right |
+|---|---|
+| "VaR 99% = 4,6%, so I can't lose more than 4,6%" | at least 4,6% on 1 day in 100; the worst day was 14,8% |
+| "1 in 100 = once every 100 calendar days" | 100 **trading** days: 2–3 times a year |
+| "that's my loss for the year" | it's for **one day** |
+| "it's a fixed fact about BBCA" | it depends on the period: these 5 years include the 2026 crash |
+| "it only works for Rp10 juta" | scale it: Rp100 juta → VaR 95% = Rp2,52 juta |
+
+**Code:** `var_historical()`, `expected_shortfall()` in [src/quant/risk.py](../src/quant/risk.py)
+
+---
+
+## Three ways to get them: notebook, summary, fake notebook
+
+The section above read the **real notebook** (method 1, "history"). There are two other ways,
+both shown in the "By method" lines of `quant-risk`.
+
+| Method | In plain words |
+|---|---|
+| **1. History** | read the **real notebook** |
+| **2. Bell curve** | no notebook: **guess** from a summary + the standard hill shape |
+| **3. Monte Carlo** | write a **fake notebook** by drawing slips from a jar, then read it like method 1 |
+
+### Method 2: only a summary (bell curve)
+
+Imagine you lost the notebook and only have a summary: "BBCA's average day is +0,006%, a
+typical move is 1,72%" (the volatility).
+
+You **assume** the days follow the usual pattern, like people's heights: most around the
+average, some a bit above or below, very few extreme. Drawn as a picture it's a hill, high in
+the middle, low at the edges: the **bell curve** (or *normal distribution*). It needs only
+those 2 numbers.
+
+The hill has fixed, measured rules:
+
+| | The bad zone starts at | The average bad day is at |
+|---|---|---|
+| 95% | **1,645** typical moves below average | **2,063** typical moves below |
+| 99% | **2,326** typical moves below | **2,665** typical moves below |
+
+**BBCA** (× 1,72%; the tiny average barely matters):
+
+| | Calculation | Result | On Rp10 juta | Real notebook |
+|---|---|---|---|---|
+| VaR 95% | 1,645 × 1,72% | 2,8% | Rp283.000 | Rp252.000 |
+| ES 95% | 2,063 × 1,72% | 3,6% | Rp355.000 | Rp384.000 |
+| VaR 99% | 2,326 × 1,72% | 4,0% | Rp401.000 | Rp460.000 |
+| ES 99% | 2,665 × 1,72% | 4,6% | **Rp459.000** | **Rp689.000** |
+
+**The catch:** stocks are not like people's heights. Nobody is 5 metres tall, but stocks do
+have "giants": crash days. BBCA's −14,8% day is 8,6 typical moves below average, which the
+hill shape calls impossible (less than once in the age of the universe). So the bell curve
+**underestimates crashes**: Rp459.000 vs the real Rp689.000 on crash days. The real days have
+**more quiet days and more crash days** than the hill: **fat tails**.
+
+### Method 3: a fake notebook (Monte Carlo)
+
+A jar full of paper slips, each with a possible day on it. Draw a slip, write it down, put it
+back, **10.000 times**: a fake notebook. Then read it **exactly like method 1**. The name
+comes from the Monte Carlo casino: it's built on random drawing.
+
+**What's on the slips is your choice, and it decides the answer.**
+
+**3a. Bell-curve slips** (what `quant-risk` does): slips following the hill from method 2.
+The first lines of the fake notebook:
+
+```
+Fake day 1: +0,53%    Fake day 5: −3,36%
+Fake day 2: −1,79%    Fake day 6: −2,24%
+Fake day 3: +1,30%    Fake day 7: +0,23%
+Fake day 4: +1,63%    Fake day 8: −0,54%     ... (9.992 more)
+```
+
+| | Bad days | Read off | Result | On Rp10 juta |
+|---|---|---|---|---|
+| VaR 95% | 5% of 10.000 = **500** | the 500th worst fake day | 2,9% | Rp288.000 |
+| ES 95% | | average of the 500 worst | 3,6% | Rp360.000 |
+| VaR 99% | 1% of 10.000 = **100** | the 100th worst fake day | 4,1% | Rp409.000 |
+| ES 99% | | average of the 100 worst | 4,7% | Rp469.000 |
+
+Almost the same as method 2, as expected: the slips came from the hill. The worst fake day
+is only −7,56%, and only **3 of 10.000** fake days are worse than −6% (the real notebook:
+**8 of 1.198**). The bell-curve jar has almost no crash days.
+
+The **seed** (42) is the starting number for the random drawing: the same seed gives the same
+fake notebook, so the same answer every run. 10.000 slips give a steady answer; with only
+1.000 the 99% VaR wobbles between 4,0% and 4,4% depending on the seed.
+
+**3b. Real slips** (an experiment, not in `quant-risk`): the jar holds copies of BBCA's 1.198
+real days. Now **63 of 10.000** fake days are worse than −6% (≈ 8 per 1.198, like the real
+notebook), and ES 99% = **6,5%** (Rp650.000), close to the real 6,9%. Same machine, different
+jar, different answer: Monte Carlo is only as good as what's in the jar.
+
+**Why use the machine at all?** For one stock and one day it adds nothing. It's for questions
+no notebook can answer: "what could I lose over the **next 10 days**?" (draw 10 slips in a
+row, add up, repeat 10.000 times), or "what if I own **5 stocks together**?" (draw a slip for
+each at once). That's Phase 2.
+
+### Side by side (BBCA, loss on Rp10 juta)
+
+| Method | VaR 95% | ES 95% | VaR 99% | **ES 99%** |
+|---|---|---|---|---|
+| **1. Real notebook** (history) | Rp252.000 | Rp384.000 | Rp460.000 | **Rp689.000** |
+| **2. Summary + hill** (bell curve) | Rp283.000 | Rp355.000 | Rp401.000 | Rp459.000 |
+| **3a. Fake notebook, bell slips** (Monte Carlo) | Rp288.000 | Rp360.000 | Rp409.000 | Rp469.000 |
+| **3b. Fake notebook, real slips** | Rp250.000 | — | Rp407.000 | Rp650.000 |
+
+- Rows 2 and 3a are the same idea (the hill), so the same answers.
+- Rows 1 and 3b use real days, so they see the crashes.
+- For "how bad can a crash get", trust the real notebook. The hill makes BBCA look **safer than
+  it is**. `quant-risk` prints "⚠ fat tails" when the real ES 99% is ≥ 1,2× the bell curve's.
+
+### The formulas behind method 2 and 3 (for later)
+
+```
+bell-curve VaR = z × σ − average day        z = 1,645 (95%), 2,326 (99%)
+bell-curve ES  = c × σ − average day        c = φ(z) ÷ (1 − level) = 2,063 (95%), 2,665 (99%)
+                 φ(z) = e^(−z²/2) ÷ √(2π)   (the height of the hill at z)
+Monte Carlo fake day = average day + σ × Z  Z = a random number from the standard hill
+```
+
+Example: VaR 99% = 2,326 × 1,7245% − 0,0057% = **4,01%**.
+φ(2,326) = e^(−2,706) ÷ 2,5066 = 0,02665 → c = 0,02665 ÷ 0,01 = **2,665**.
+A fake day with Z = −2,1: 0,0057% + 1,7245% × (−2,1) = **−3,62%**.
+
+**Code:** `var_parametric()`, `es_parametric()`, `simulate_days()`, `var_monte_carlo()` in
+[src/quant/risk.py](../src/quant/risk.py)
+
+---
+
 ## Coming next
 
 Added here as each step is built (see [progress.md](progress.md)):
 
-- **Value at Risk and Expected Shortfall** (step 1d): how much a bad day can cost
-- **VaR backtest / Kupiec test** (step 1f): is the VaR honest?
+- **VaR backtest / Kupiec test** (step 1f): is the VaR honest? Count how often the real
+  loss broke the VaR line, and test whether that's "1 in 20" or too many.
