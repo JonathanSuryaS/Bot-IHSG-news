@@ -1,0 +1,92 @@
+"""Checks for quant.portfolio against numbers worked out by hand (no database).
+
+The example (docs/formulas.md, "Portfolios"): two stocks, Rp10 juta split 50/50
+    stock A swings 20% a year, stock B 30%, correlation 0,5
+    covariance = 0,5 x 0,20 x 0,30 = 0,03
+"""
+
+import math
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from quant.portfolio import (align, parse, portfolio_vol, risk_contributions, to_lots,
+                             weighted_avg_vol)
+
+
+def cov2(s1: float, s2: float, rho: float) -> np.ndarray:
+    return np.array([[s1 * s1, rho * s1 * s2], [rho * s1 * s2, s2 * s2]])
+
+
+HAND = cov2(0.20, 0.30, 0.5)
+HALF = [0.5, 0.5]
+
+
+# Test 1: sigma_p² = 0,25 x 0,04 + 0,25 x 0,09 + 2 x 0,25 x 0,03 = 0,0475 -> sigma_p = 21,79%
+def test_portfolio_vol_matches_the_hand_calculation():
+    assert portfolio_vol(HALF, HAND) == pytest.approx(math.sqrt(0.0475))
+    assert portfolio_vol(HALF, HAND) == pytest.approx(0.2179, abs=0.0001)
+
+
+# Test 2: diversification: 25% if they moved as one, 21,79% really -> 12,8% saved
+def test_weighted_average_and_saving():
+    avg = weighted_avg_vol(HALF, HAND)
+    assert avg == pytest.approx(0.25)
+    assert 1 - portfolio_vol(HALF, HAND) / avg == pytest.approx(0.128, abs=0.001)
+
+
+# Test 3: correlation 1 = no saving at all; correlation 0 with equal swings = sigma / sqrt(2)
+def test_extreme_correlations():
+    lockstep = cov2(0.20, 0.30, 1.0)
+    assert portfolio_vol(HALF, lockstep) == pytest.approx(weighted_avg_vol(HALF, lockstep))
+    assert portfolio_vol(HALF, cov2(0.20, 0.20, 0.0)) == pytest.approx(0.20 / math.sqrt(2))
+
+
+# Test 4: risk contributions: Σw = (0,035, 0,06); w x Σw / sigma_p = (8,03%, 13,77%)
+#         they add up to sigma_p; B is 50% of the money but 63% of the risk
+def test_risk_contributions():
+    rc = risk_contributions(HALF, HAND)
+    assert rc.sum() == pytest.approx(portfolio_vol(HALF, HAND))
+    assert rc == pytest.approx([0.0803, 0.1377], abs=0.0001)
+    assert rc / rc.sum() == pytest.approx([0.368, 0.632], abs=0.001)
+
+
+# Test 5: whole lots, never more than the budget
+#   Rp1 juta in one stock at Rp3.000: a lot is Rp300.000 -> 3 lots, Rp100.000 cash
+#   Rp10 juta in 5 stocks: round down, then add lots to whoever is furthest short
+def test_to_lots():
+    lots, cash = to_lots([1.0], [3000], budget=1_000_000)
+    assert list(lots) == [3] and cash == pytest.approx(100_000)
+
+    prices = [5700, 2880, 2140, 5525, 2320]
+    lots, cash = to_lots([0.2] * 5, prices, budget=10_000_000)
+    spent = sum(n * p * 100 for n, p in zip(lots, prices))
+    assert cash >= 0 and spent + cash == pytest.approx(10_000_000)
+    for n, p in zip(lots, prices):   # each stock within one lot of its Rp2 juta target
+        assert abs(n * p * 100 - 2_000_000) < p * 100
+    assert list(lots) == [4, 6, 9, 4, 8] and cash == pytest.approx(0)   # worked out in docs/formulas.md
+
+
+# Test 6: only days where EVERY stock has a return are kept
+def test_align_keeps_common_days():
+    d = pd.bdate_range("2026-01-05", periods=4)
+    a = pd.Series([0.01, 0.02, 0.03, 0.04], index=d)
+    b = pd.Series([0.05, 0.06], index=d[[1, 3]])      # missing two days
+    table = align({"A": a, "B": b})
+    assert list(table.index) == [d[1], d[3]]
+    assert list(table.columns) == ["A", "B"]
+
+
+# Test 7: the command's arguments
+def test_parse():
+    assert parse([]) == ([], None, 5)
+    assert parse(["bbca.jk", "ADRO", "--weights", "70,30", "--years", "10"]) == \
+        (["BBCA", "ADRO"], [70.0, 30.0], 10)
+    for bad in (["BBCA", "BBRI", "--weights", "50,40"],      # doesn't add up to 100
+                ["BBCA", "BBRI", "--weights", "100"],        # one weight for two codes
+                ["BBCA", "BBRI", "--years", "0"],
+                ["BBCA", "BBRI", "--weights", "x,y"],
+                ["BBCA", "BBRI", "--weights"]):
+        with pytest.raises(ValueError):
+            parse(bad)

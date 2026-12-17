@@ -172,6 +172,9 @@ Used by `/valuasi`.
 | Term                                 | Indonesian                 | Meaning                                                                                           |
 | ------------------------------------ | -------------------------- | ------------------------------------------------------------------------------------------------- |
 | **Portfolio**                  | Portofolio                 | A set of holdings with weights (what % of money is in each)                                       |
+| **Weight**                     | Bobot                      | The share of the money in one holding; all weights add up to 100%. Rp2 juta of Rp10 juta = 20%     |
+| **Portfolio volatility**       | Volatilitas portofolio     | How much the whole mix swings: σ_p = √(wᵀΣw). Lower than the weighted average when correlation < 1 |
+| **Covariance matrix (Σ)**      | Matriks kovarians          | A table of every stock's variance (diagonal) and every pair's covariance (the rest)                |
 | **Diversification**            | Diversifikasi              | Mixing stocks that don't move together lowers total risk without lowering expected return as much |
 | **Mean-variance optimization** | Optimasi mean-variance     | Markowitz's method: choose weights for the best return at each risk level                         |
 | **Efficient frontier**         | Batas efisien              | The curve of those best portfolios                                                                |
