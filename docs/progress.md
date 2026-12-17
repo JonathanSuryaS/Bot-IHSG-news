@@ -8,8 +8,8 @@ Last updated: 17 Dec 2026.
 
 ```
 ✅ Phase 0  Fix the base, build the data store      done 16 Dec 2026
-👉 Phase 1  Returns, risk and statistics (/risiko)  1a–1e merged 17 Dec 2026 (PR #5); 1f next
-   Phase 2  Portfolio construction
+✅ Phase 1  Returns, risk and statistics (/risiko)  done 17 Dec 2026 (PR #5, #6; EWMA/GARCH open)
+👉 Phase 2  Portfolio construction
    Phase 3  Backtesting and factor investing
    Phase 4  Time series and statistical arbitrage
    Phase 5  Financial engineering, derivatives, fixed income
@@ -59,7 +59,7 @@ connection string: `DATABASE_URL` / `TEST_DATABASE_URL` in `.env` (not in git, s
 
 ---
 
-## Phase 1: what was built (so far)
+## Phase 1: what was built
 
 | Step | What | Commit |
 |---|---|---|
@@ -68,7 +68,8 @@ connection string: `DATABASE_URL` / `TEST_DATABASE_URL` in `.env` (not in git, s
 | 1c | Sharpe and Sortino vs the BI rate in force each day ([config/bi_rate.yaml](../config/bi_rate.yaml)); readable `quant-risk` output | `890a81c` |
 | 1d | Value at Risk and Expected Shortfall: history, bell curve, Monte Carlo; fat-tails warning | `681584a` |
 | 1e | `/risiko KODE [TAHUN]` in Telegram (Indonesian), sharing one `analyze()` with `quant-risk` | `c58a18d` |
-| — | All merged into `staging` | PR #5 |
+| 1f | VaR backtest (walk-forward, Kupiec test), skew and kurtosis, `quant-tails`, research note [research/fat-tails.md](research/fat-tails.md) | `77126fc` |
+| — | All merged into `staging` | PR #5 (1a–1e), PR #6 (1f) |
 
 Every formula, with worked examples and "what it means for your money" (Rp10 juta): [formulas.md](formulas.md).
 
@@ -77,12 +78,14 @@ Every formula, with worked examples and "what it means for your money" (Rp10 jut
 ```bash
 uv run quant-risk BBCA           # risk summary, last 5 years (terminal, English)
 uv run quant-risk BBCA 10        # ...last 10 years
+uv run quant-tails 10            # tail shape + VaR backtests: IHSG and 5 stocks, 10 years
 uv run brief-risiko BBCA         # the Telegram message (Indonesian)
 /risiko BBCA                     # in Telegram (after ./scripts/install.sh + hermes gateway restart)
-uv run pytest                    # 119 tests
+uv run pytest                    # 123 tests
 ```
 
 Code: [src/quant/risk.py](../src/quant/risk.py) (math + terminal) ·
+[src/quant/tails.py](../src/quant/tails.py) (tails study) ·
 [src/brief/risiko.py](../src/brief/risiko.py) (Telegram) · [skills/risiko/](../skills/risiko/).
 
 ### What the numbers showed (5 years, Dec 2021 → Dec 2026)
@@ -101,6 +104,11 @@ Code: [src/quant/risk.py](../src/quant/risk.py) (math + terminal) ·
 - **Holding the market lost to the risk-free rate** over these 5 years (IHSG Sharpe −0,50).
 - **Volatility drag:** BBRI's average day × 241 = +4,1%/yr, but its real growth was −0,3%/yr;
   the gap ≈ ½ × volatility².
+- **Is the VaR honest? (1f backtest, VaR 99%).** History VaR passes for IHSG over 5 years
+  (16 breaches vs 9,6 expected, Kupiec LR 3,63 < 3,841) but fails over 10 (39 vs 21,7).
+  The bell curve fails badly (IHSG 68 vs 21,7). Cause: **volatility clustering**, breaches
+  bunch in storms (2018, 2020, 2024, 2026). An experiment with filtered historical
+  simulation (FHS) passes for IHSG and 4 of 5 stocks. Details: [research/fat-tails.md](research/fat-tails.md).
 - **Beta and correlation are stable** across 3, 5 and 10 years (BBCA ~0,97–1,01); Sharpe
   swings a lot with the period chosen.
 
@@ -120,8 +128,8 @@ Code: [src/quant/risk.py](../src/quant/risk.py) (math + terminal) ·
 
 ### Known gaps (Phase 1)
 
-- **Step 1f not done:** VaR backtest (Kupiec test) and the "How fat are IDX tails?" research note.
-- **EWMA and GARCH volatility** (in the plan) not built yet.
+- **EWMA and GARCH volatility** (in the plan) not built yet. They are the real fix for
+  volatility clustering; FHS was only tested as an experiment, not added to the code.
 - **The BI rate file is updated by hand** after each BI meeting. History starts 18 Feb 2021,
   so `quant-risk CODE 10` computes Sharpe from then on.
 - **`/risiko` uses the database,** which only refreshes when `update` + `check` run (it warns
@@ -197,4 +205,6 @@ Risk (Phase 1): daily returns, average / variance / standard deviation / covaria
 volatility and the √time rule, rolling volatility, maximum drawdown ("−50% needs +100%"),
 beta, correlation and R², the risk-free rate and opportunity cost, Sharpe and Sortino,
 volatility drag, VaR and Expected Shortfall (history, bell curve, Monte Carlo: bell slips vs
-real slips / bootstrap), fat tails.
+real slips / bootstrap), fat tails, skew and kurtosis, walk-forward VaR backtest (no
+look-ahead), the Kupiec test (likelihood ratio, p-value), volatility clustering, filtered
+historical simulation (experiment).
