@@ -170,3 +170,48 @@ def test_expected_shortfall_at_least_var():
     for level in (0.90, 0.95, 0.99):
         assert expected_shortfall(HUNDRED_DAYS, level) >= var_historical(HUNDRED_DAYS, level)
         assert es_parametric(HUNDRED_DAYS, level) >= var_parametric(HUNDRED_DAYS, level)
+
+
+# ---------- step 1f: VaR backtest (Kupiec) and tail statistics ----------
+
+from quant.risk import backtest_var, kupiec, rolling_var, tail_stats
+
+
+# Test 17: Kupiec on known numbers (1.000 test days, VaR 99% -> 10 breaches expected)
+def test_kupiec_known_values():
+    lr, p = kupiec(10, 1000, 0.99)
+    assert lr == pytest.approx(0.0) and p == pytest.approx(1.0)      # exactly as promised
+    lr, _ = kupiec(0, 1000, 0.99)
+    assert lr == pytest.approx(-2 * 1000 * math.log(0.99), abs=0.01)  # 20,10: never broken = too cautious
+    assert kupiec(14, 1000, 0.99)[0] < 3.841                         # 14: could be bad luck -> pass
+    assert kupiec(20, 1000, 0.99)[0] > 3.841                         # 20: twice the promise -> fail
+
+
+# Test 18: no peeking: day t's VaR only uses the days BEFORE t
+def test_rolling_var_uses_only_the_past():
+    r = pd.Series([0.01, -0.01] * 10 + [-0.50, 0.01, -0.01, 0.01],
+                  index=pd.bdate_range("2026-01-05", periods=24))
+    var = rolling_var(r, level=0.9, window=10)
+    crash_day = r.index[20]
+    assert var[crash_day] == pytest.approx(0.01)        # the crash isn't in its own VaR
+    assert var[r.index[21]] == pytest.approx(0.50)      # ...but is in the next day's
+
+
+# Test 19: a breach = a day whose loss is bigger than that day's VaR
+def test_backtest_counts_breaches():
+    r = pd.Series([0.01, -0.01] * 10 + [-0.50, 0.01, -0.01, 0.01],
+                  index=pd.bdate_range("2026-01-05", periods=24))
+    bt = backtest_var(r, level=0.9, window=10)
+    assert bt.days == 14 and bt.breaches == 1
+    assert bt.breach_dates == [r.index[20]]
+    assert backtest_var(r.iloc[:5], window=10) is None     # too short to test
+
+
+# Test 20: tail statistics: a symmetric series has no skew; one crash shows up beyond 4 sigma
+def test_tail_stats():
+    calm = pd.Series([0.01, -0.01] * 50)
+    assert tail_stats(calm)["skew"] == pytest.approx(0, abs=1e-9)
+    assert tail_stats(calm)["beyond_3"] == 0
+    crash = pd.Series([0.01, -0.01] * 50 + [-0.20])
+    t = tail_stats(crash)
+    assert t["skew"] < 0 and t["kurtosis"] > 0 and t["beyond_4"] == 1

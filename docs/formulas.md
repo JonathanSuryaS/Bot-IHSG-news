@@ -8,9 +8,10 @@ Ratio formulas (ROE, PBV, ...) are in the bot: `/formula ROE`.
 Real numbers: last 5 years (Dec 2021 → Dec 2026), from `prices_clean`, via `uv run quant-risk CODE`.
 Numbers use Indonesian style: 29,6% = twenty-nine point six percent.
 
-`quant-risk` prints these in 5 sections: **How much it swings** (volatility, rolling
+`quant-risk` prints these in 6 sections: **How much it swings** (volatility, rolling
 volatility), **Worst fall** (drawdown), **Link to the market** (beta, correlation),
-**A bad day** (VaR, Expected Shortfall) and **Was the risk worth it?** (Sharpe, Sortino),
+**A bad day** (VaR, Expected Shortfall), **Was the risk worth it?** (Sharpe, Sortino) and
+**Is the VaR honest?** (backtest),
 each with a plain-language note.
 
 Every section ends with **What it means for your money**, using one story: you put
@@ -30,6 +31,8 @@ Every section ends with **What it means for your money**, using one story: you p
 - [Sortino ratio](#sortino-ratio)
 - [VaR and Expected Shortfall](#var-and-expected-shortfall)
 - [Three ways to get them: notebook, summary, fake notebook](#three-ways-to-get-them-notebook-summary-fake-notebook)
+- [VaR backtest and the Kupiec test](#var-backtest-and-the-kupiec-test)
+- [Skew and kurtosis](#skew-and-kurtosis)
 - [Coming next](#coming-next)
 
 ---
@@ -941,9 +944,121 @@ A fake day with Z = −2,1: 0,0057% + 1,7245% × (−2,1) = **−3,62%**.
 
 ---
 
+## VaR backtest and the Kupiec test
+
+**Answers:** is the VaR's promise true? VaR 99% promises "a loss bigger than this on only
+**1 day in 100**". A backtest counts how often that really happened.
+
+**Not the same as a Phase 3 backtest:** that one tests a trading strategy (would it have
+made money?). This one tests a risk number (was its promise kept?). Both share one rule:
+**never peek at the future**.
+
+**The trap:** computing VaR from 5 years and checking the same 5 years always "works",
+because the k-th worst day was picked from those very days (grading your own homework).
+
+**The fair way (walk forward):**
+
+```
+for each day t:
+    VaR_t   = VaR 99% from the 241 days BEFORE t only     (k = ⌈241 × 1%⌉ = 3rd worst)
+    breach  = the loss on day t > VaR_t                    (return_t < −VaR_t)
+then: breaches = how many days were breached, out of T test days
+      expected = T × 1%
+```
+
+**Kupiec test** (is the count too far from 1% to be bad luck?):
+
+```
+p  = 1 − level          (0,01: the promised breach rate)
+p̂  = breaches ÷ T       (the real breach rate)
+ln L(q) = (T − x) × ln(1 − q) + x × ln(q)          x = breaches
+LR = −2 × ( ln L(p) − ln L(p̂) )
+fail if LR > 3,841       (a chi-square test at 95% confidence)
+```
+
+LR is 0 when the breaches are exactly as promised, and grows the further they are, **in
+either direction**: too many breaches = the VaR is too low (dangerous); too few = too high
+(over-cautious).
+
+**Example: how many breaches pass, out of 1.000 days at 99% (10 expected)?**
+
+| Breaches | 0 | 4 | **5** | **10** | **15** | **16** | 17 | 20 |
+|---|---|---|---|---|---|---|---|---|
+| LR | 20,10 | 4,71 | 3,09 | 0 | 2,19 | 3,08 | 4,09 | 7,83 |
+| | ✗ | ✗ | ✓ | ✓ | ✓ | ✓ | ✗ | ✗ |
+
+So about **5 to 16** breaches still count as "could be luck"; 17 or more means the VaR was
+too low.
+
+**Worked example: IHSG, last 5 years** (957 test days, 16 breaches, 9,6 expected):
+
+```
+ln L(0,01)   = 941 × ln(0,99)   + 16 × ln(0,01)   = −9,46 − 73,68 = −83,14
+p̂ = 16 ÷ 957 = 0,0167
+ln L(0,0167) = 941 × ln(0,9833) + 16 × ln(0,0167) = −15,86 − 65,46 = −81,32
+LR = −2 × (−83,14 − (−81,32)) = 3,63   → below 3,84 → pass (just)
+```
+
+**Real results** (`quant-tails`, VaR 99%, breaches / expected):
+
+| | 5 years: history | 5 years: bell curve | 10 years: history | 10 years: bell curve |
+|---|---|---|---|---|
+| IHSG | 16 / 9,6 ✓ | 33 / 9,6 ✗ | 39 / 21,7 ✗ | 68 / 21,7 ✗ |
+| BBCA | 18 / 9,6 ✗ | 17 / 9,6 ✗ | 36 / 21,5 ✗ | 41 / 21,5 ✗ |
+| ADRO | 9 / 9,6 ✓ | 10 / 9,6 ✓ | 25 / 21,5 ✓ | 22 / 21,5 ✓ |
+
+The bell curve fails badly for IHSG (3× too many breaches over 10 years). Even history fails
+over 10 years: the breaches **cluster in crisis years** (IHSG: 9 in 2018, 9 in 2020, 1 in 2019
+and 2021). A VaR learned in a calm year is too low when the storm comes. Why, and what fixes it:
+[research/fat-tails.md](research/fat-tails.md).
+
+**What it means for your money:** every day, BBCA's history VaR 99% (from the year before)
+promised "on Rp10 juta, a loss bigger than this line on only 1 day in 100". Over 10 years the
+line was crossed on **36** days, not ~21: the promise held **less often** than claimed, and the
+misses came exactly in the crisis years, when it mattered most.
+
+**Code:** `rolling_var()`, `kupiec()`, `backtest_var()` in [src/quant/risk.py](../src/quant/risk.py);
+`quant-risk CODE` shows the section "IS THE VaR HONEST?"
+
+---
+
+## Skew and kurtosis
+
+Two numbers that describe the **shape** of the hill, beyond its middle (average) and width
+(volatility). Both use z = (return − average) ÷ volatility: how many "typical moves" a day was.
+
+```
+skew     ≈ average of z³          (pandas .skew(), with a small-sample correction)
+kurtosis ≈ average of z⁴ − 3      (pandas .kurt(), "excess" kurtosis: a bell curve = 0)
+```
+
+**Skew: are the big moves mostly down or up?**
+
+- Cubing keeps the sign (−2³ = −8), so big **down** days pull skew **below 0**, big **up** days
+  pull it above 0. A bell curve: 0.
+- **IHSG 5 years: −1,33**: the index's biggest days are crashes, not jumps. Single stocks are
+  near 0 or even positive (ASII +0,35, ADRO +0,31): they have big up days too.
+
+**Kurtosis: how fat are the tails?**
+
+- The 4th power makes extreme days dominate: a 1σ day adds 1, a 3σ day 81, a 10σ day 10.000.
+  So kurtosis is basically "how much do rare extreme days dominate?". A bell curve: 0 (after
+  the − 3).
+- **IHSG 5 years: 14,6**; BBCA 7,4; BBRI 5,5. Anything above ~1 is clearly fat-tailed.
+
+**What it means for your money:** a high kurtosis says "most days are calm, but now and then
+a day is far worse than the calm days suggest": exactly the days where VaR from a bell curve
+fails. A negative skew (IHSG) says those extreme days are mostly crashes.
+
+**Code:** `tail_stats()` in [src/quant/risk.py](../src/quant/risk.py); `uv run quant-tails`
+
+---
+
 ## Coming next
 
 Added here as each step is built (see [progress.md](progress.md)):
 
-- **VaR backtest / Kupiec test** (step 1f): is the VaR honest? Count how often the real
-  loss broke the VaR line, and test whether that's "1 in 20" or too many.
+- **EWMA and GARCH volatility**: volatility that reacts to recent days (EWMA) and predicts
+  calm and storm periods (GARCH).
+- **Filtered historical simulation**: real past days rescaled to today's volatility (passed the
+  backtest for 5 of 6 in the fat-tails note).
