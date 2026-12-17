@@ -4,6 +4,8 @@ The calculations behind the quant lab, each with the formula, a worked example y
 by hand, real numbers from the database, how to read it, and where it lives in the code.
 Words and terms: [glossary.md](glossary.md). Progress: [progress.md](progress.md).
 Ratio formulas (ROE, PBV, ...) are in the bot: `/formula ROE`.
+One stock through every step, formulas with its real numbers plugged in:
+[case-study-bbca.md](case-study-bbca.md).
 
 Real numbers: last 5 years (Dec 2021 → Dec 2026), from `prices_clean`, via `uv run quant-risk CODE`.
 Numbers use Indonesian style: 29,6% = twenty-nine point six percent.
