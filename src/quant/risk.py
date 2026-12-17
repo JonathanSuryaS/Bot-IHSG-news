@@ -4,8 +4,8 @@
     uv run quant-risk BBRI 10     # last 10 years
 
 So far: returns, volatility (1a), drawdown and beta (1b), Sharpe and Sortino
-against the BI rate (1c), Value at Risk and Expected Shortfall (1d).
-Formulas explained: docs/formulas.md.
+against the BI rate (1c), Value at Risk and Expected Shortfall (1d), the VaR
+backtest (Kupiec test) and tail statistics (1f). Formulas explained: docs/formulas.md.
 
 Two rules that every number here follows:
 - Prices come from prices_clean (bad days already left out), never raw prices.
@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import math
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from statistics import NormalDist
 
 import pandas as pd
@@ -208,6 +208,92 @@ def var_monte_carlo(returns: pd.Series, level: float = 0.95,
     return var_historical(simulate_days(returns, days, seed), level)
 
 
+# ---------- is the VaR honest? backtest + Kupiec test ----------
+# Walk forward: each day's VaR is computed ONLY from the year before that day, then
+# we check whether that day's loss crossed it (a "breach"). VaR 99% promises breaches
+# on ~1% of days; the Kupiec test says whether the count is too far off to be luck.
+
+BACKTEST_WINDOW = TRADING_DAYS   # the past year
+KUPIEC_CRITICAL = 3.841          # chi-square, 1 degree of freedom, 95% confidence
+
+
+def rolling_var(returns: pd.Series, level: float = 0.99, window: int = BACKTEST_WINDOW,
+                method: str = "history") -> pd.Series:
+    """For each day t: the VaR computed from days t-window ... t-1 only (no peeking).
+    method "history" = the k-th worst of those days; "bell" = the bell-curve formula."""
+    import numpy as np
+
+    if method == "history":
+        k = _worst_count(window, level)
+        v = returns.rolling(window).apply(lambda w: -np.sort(w)[k - 1], raw=True)
+    elif method == "bell":
+        z = NormalDist().inv_cdf(level)
+        v = z * returns.rolling(window).std() - returns.rolling(window).mean()
+    else:
+        raise ValueError(method)
+    return v.shift(1).dropna()   # shift: the window ending YESTERDAY is used for today
+
+
+def kupiec(breaches: int, days: int, level: float = 0.99) -> tuple[float, float]:
+    """Kupiec's proportion-of-failures test -> (LR, p-value).
+    LR = -2 x ln( likelihood if the true breach rate is 1 - level
+                  / likelihood at the observed rate breaches / days ).
+    LR above 3,841 (p below 5%): the breach count is too far from the promise."""
+    p, x, n = 1 - level, breaches, days
+
+    def loglik(q: float) -> float:   # with 0 x ln(0) = 0
+        return (n - x) * (math.log(1 - q) if n > x else 0.0) + (x * math.log(q) if x > 0 else 0.0)
+
+    lr = max(0.0, -2 * (loglik(p) - loglik(x / n)))
+    return lr, math.erfc(math.sqrt(lr / 2))   # chi-square(1) tail probability
+
+
+@dataclass
+class Backtest:
+    method: str          # "history" or "bell"
+    level: float
+    days: int            # test days
+    breaches: int
+    lr: float
+    p_value: float
+    breach_dates: list
+
+    @property
+    def expected(self) -> float:
+        return self.days * (1 - self.level)
+
+    @property
+    def passed(self) -> bool:
+        return self.lr <= KUPIEC_CRITICAL
+
+
+def backtest_var(returns: pd.Series, level: float = 0.99, method: str = "history",
+                 window: int = BACKTEST_WINDOW) -> Backtest | None:
+    """None when there are no test days (fewer returns than the window)."""
+    var = rolling_var(returns, level, window, method)
+    if var.empty:
+        return None
+    actual = returns.loc[var.index]
+    hit = actual < -var                                   # the loss was bigger than the VaR
+    lr, pv = kupiec(int(hit.sum()), len(var), level)
+    return Backtest(method, level, len(var), int(hit.sum()), lr, pv, list(var.index[hit]))
+
+
+# ---------- how fat are the tails? ----------
+
+def tail_stats(returns: pd.Series) -> dict:
+    """Skew, excess kurtosis, and days beyond 3 / 4 standard deviations: real vs a bell curve."""
+    z = (returns - returns.mean()) / returns.std(ddof=1)
+    n, nd = len(returns), NormalDist()
+    return {
+        "skew": float(returns.skew()),          # < 0: the big moves are mostly DOWN
+        "kurtosis": float(returns.kurt()),      # excess kurtosis: bell curve = 0, > 0 = fat tails
+        "beyond_3": int((z.abs() > 3).sum()), "bell_3": n * 2 * nd.cdf(-3),
+        "beyond_4": int((z.abs() > 4).sum()), "bell_4": n * 2 * nd.cdf(-4),
+        "worst_sigma": float(z.min()),
+    }
+
+
 # ---------- everything for one stock, calculated once ----------
 # quant-risk (terminal, English) and /risiko (Telegram, Indonesian, src/brief/risiko.py)
 # both print a RiskReport, so the math lives in one place.
@@ -246,6 +332,7 @@ class RiskReport:
     rf_since: pd.Timestamp | None  # set when the BI rate history starts later than the period
     sharpe: float | None
     sortino: float | None
+    backtests: list = field(default_factory=list)   # [Backtest], 99% and 95%, history and bell
 
     @property
     def is_benchmark(self) -> bool:
@@ -298,6 +385,8 @@ def analyze(code: str, years: int = 5, engine=None) -> RiskReport:
         rf_since=known.index[0] if has_rf and len(known) < len(rf) else None,
         sharpe=sharpe(returns, rf) if has_rf else None,
         sortino=sortino(returns, rf) if has_rf else None,
+        backtests=[b for lv in (0.99, 0.95) for m in ("history", "bell")
+                   if (b := backtest_var(returns, lv, m)) is not None],
     )
 
 
@@ -436,6 +525,19 @@ def print_report(r: RiskReport) -> None:
         print(f"\nWAS THE RISK WORTH IT?  (vs BI rate, avg {pct(r.rf_avg)} per year{since})")
         row("Sharpe", num(r.sharpe, 2), sharpe_verdict(r.sharpe))
         row("Sortino", num(r.sortino, 2), sortino_note(r.sharpe, r.sortino))
+
+    if r.backtests:
+        print(f"\nIS THE VaR HONEST?  (backtest: each day's VaR from the year before it only, "
+              f"{num(r.backtests[0].days, 0)} test days)")
+        print(f"  {'':<16}{'breaches':>8}  {'expected':>8}  {'Kupiec LR':>9}")
+        for b in r.backtests:
+            name = f"{'history' if b.method == 'history' else 'bell curve'} {b.level:.0%}"
+            if b.passed:
+                verdict = "✓ pass"
+            else:
+                verdict = "✗ fail: " + ("too many breaches" if b.breaches > b.expected else "too few (too cautious)")
+            print(f"  {name:<16}{b.breaches:>8}  {num(b.expected):>8}  {num(b.lr, 1):>9}    {verdict}")
+        print(f"  (fail = LR above {num(KUPIEC_CRITICAL, 2)}: too far from the promise to be bad luck)")
 
 
 if __name__ == "__main__":

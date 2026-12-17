@@ -4,11 +4,11 @@ Where the IDX quant lab stands, what was decided and why. Direction and phases:
 [plan.md](plan.md). Terms: [glossary.md](glossary.md). Calculations with worked examples:
 [formulas.md](formulas.md). Bot features: [STATUS.md](STATUS.md).
 
-Last updated: 16 Dec 2026.
+Last updated: 17 Dec 2026.
 
 ```
 ✅ Phase 0  Fix the base, build the data store      done 16 Dec 2026
-👉 Phase 1  Returns, risk and statistics (/risiko)  next
+👉 Phase 1  Returns, risk and statistics (/risiko)  1a–1e merged 17 Dec 2026 (PR #5); 1f next
    Phase 2  Portfolio construction
    Phase 3  Backtesting and factor investing
    Phase 4  Time series and statistical arbitrage
@@ -56,6 +56,76 @@ uv run pytest                    # 98 tests; database tests use TEST_DATABASE_UR
 
 Code: [src/quant/](../src/quant/) · schema: [sql/migrations/](../sql/migrations/) ·
 connection string: `DATABASE_URL` / `TEST_DATABASE_URL` in `.env` (not in git, see `.env.example`).
+
+---
+
+## Phase 1: what was built (so far)
+
+| Step | What | Commit |
+|---|---|---|
+| 1a | Daily returns (only between consecutive IHSG trading days) and volatility (× √241) | `442fddd` |
+| 1b | Maximum drawdown, beta and correlation vs IHSG | `05d36a7` |
+| 1c | Sharpe and Sortino vs the BI rate in force each day ([config/bi_rate.yaml](../config/bi_rate.yaml)); readable `quant-risk` output | `890a81c` |
+| 1d | Value at Risk and Expected Shortfall: history, bell curve, Monte Carlo; fat-tails warning | `681584a` |
+| 1e | `/risiko KODE [TAHUN]` in Telegram (Indonesian), sharing one `analyze()` with `quant-risk` | `c58a18d` |
+| — | All merged into `staging` | PR #5 |
+
+Every formula, with worked examples and "what it means for your money" (Rp10 juta): [formulas.md](formulas.md).
+
+### Commands
+
+```bash
+uv run quant-risk BBCA           # risk summary, last 5 years (terminal, English)
+uv run quant-risk BBCA 10        # ...last 10 years
+uv run brief-risiko BBCA         # the Telegram message (Indonesian)
+/risiko BBCA                     # in Telegram (after ./scripts/install.sh + hermes gateway restart)
+uv run pytest                    # 119 tests
+```
+
+Code: [src/quant/risk.py](../src/quant/risk.py) (math + terminal) ·
+[src/brief/risiko.py](../src/brief/risiko.py) (Telegram) · [skills/risiko/](../skills/risiko/).
+
+### What the numbers showed (5 years, Dec 2021 → Dec 2026)
+
+| | Volatility / yr | Max drawdown | Beta | VaR 99% | ES 99% | Sharpe |
+|---|---|---|---|---|---|---|
+| IHSG | 17,9% | −46,3% | 1 | 3,6% | 5,4% | −0,50 |
+| BBCA | 26,8% | −51,8% | 0,97 | 4,6% | 6,9% | −0,15 |
+| BBRI | 29,6% | −51,3% | 1,12 | 5,0% | 7,0% | −0,04 |
+| ADRO | 42,0% | −41,6% | 0,87 | 6,1% | 8,8% | 0,70 |
+
+- **Fat tails are real on IDX.** Real crash days average 1,2–1,7× worse than a bell curve
+  predicts (ES 99%: IHSG 5,4% real vs 3,1% bell). BBCA's worst day (−14,8%, 16 Oct 2026) is
+  8,6 standard deviations: "impossible" for a bell curve. At 95% the bell curve is slightly
+  too pessimistic (more quiet days than a bell curve); at 99% it's too optimistic.
+- **Holding the market lost to the risk-free rate** over these 5 years (IHSG Sharpe −0,50).
+- **Volatility drag:** BBRI's average day × 241 = +4,1%/yr, but its real growth was −0,3%/yr;
+  the gap ≈ ½ × volatility².
+- **Beta and correlation are stable** across 3, 5 and 10 years (BBCA ~0,97–1,01); Sharpe
+  swings a lot with the period chosen.
+
+### Decisions (and why)
+
+| Decision | Why |
+|---|---|
+| **241 trading days a year** | measured: IHSG has 2.411 days in 10 years (not the US 252) |
+| **A return only between consecutive trading days** | a jump across a suspension is not one day's move; BBRI loses 0, ARTO 83 returns |
+| **Adjusted close** (`COALESCE(adj_close, close)`) | dividends and splits counted back in; a dividend isn't a loss |
+| **BI rate as the risk-free rate, per day** | a short-term rate is "risk-free" over one day (a 10-year SBN isn't); each day compared with what was on offer that day |
+| **BI rate history in a reviewed YAML with sources** | no reliable free API; 9 dates marked "from memory" (level confirmed, day may be a few days off: negligible for Sharpe) |
+| **History as the main VaR / ES** (k-th worst day, k = ⌈n × (1 − level)⌉) | no shape assumption; keeps the crashes. Bell curve and Monte Carlo shown for comparison |
+| **Monte Carlo with a fixed seed (42), 10.000 days** | the same data always gives the same answer; 1.000 days wobbled too much |
+| **One `analyze()`, two outputs** | the terminal (English) and Telegram (Indonesian) can never disagree |
+| **Telegram in Indonesian, terminal in English** | matches the other bot commands; the terminal is the learning tool |
+
+### Known gaps (Phase 1)
+
+- **Step 1f not done:** VaR backtest (Kupiec test) and the "How fat are IDX tails?" research note.
+- **EWMA and GARCH volatility** (in the plan) not built yet.
+- **The BI rate file is updated by hand** after each BI meeting. History starts 18 Feb 2021,
+  so `quant-risk CODE 10` computes Sharpe from then on.
+- **`/risiko` uses the database,** which only refreshes when `update` + `check` run (it warns
+  when prices are > 5 days old).
 
 ---
 
@@ -122,3 +192,9 @@ Python and testing: `pyproject.toml` and console scripts, uv, psycopg, pytest (d
 
 Finance and data: IDX80 / IHSG, survivorship bias, raw vs adjusted close, stock splits,
 reporting currency, holiday filler rows, suspensions and the Rp50 floor, outlier detection.
+
+Risk (Phase 1): daily returns, average / variance / standard deviation / covariance,
+volatility and the √time rule, rolling volatility, maximum drawdown ("−50% needs +100%"),
+beta, correlation and R², the risk-free rate and opportunity cost, Sharpe and Sortino,
+volatility drag, VaR and Expected Shortfall (history, bell curve, Monte Carlo: bell slips vs
+real slips / bootstrap), fat tails.

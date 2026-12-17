@@ -35,6 +35,7 @@ brief-health = "brief.health:main"
 brief-risiko = "brief.risiko:main"
 quant-data = "quant.cli:main"
 quant-risk = "quant.risk:main"
+quant-tails = "quant.tails:main"
 
 
 [build-system]
