@@ -36,6 +36,7 @@ brief-risiko = "brief.risiko:main"
 quant-data = "quant.cli:main"
 quant-risk = "quant.risk:main"
 quant-tails = "quant.tails:main"
+quant-portfolio = "quant.portfolio:main"
 
 
 [build-system]

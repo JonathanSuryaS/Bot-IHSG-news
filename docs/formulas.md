@@ -35,6 +35,7 @@ Every section ends with **What it means for your money**, using one story: you p
 - [Three ways to get them: notebook, summary, fake notebook](#three-ways-to-get-them-notebook-summary-fake-notebook)
 - [VaR backtest and the Kupiec test](#var-backtest-and-the-kupiec-test)
 - [Skew and kurtosis](#skew-and-kurtosis)
+- [Portfolios](#portfolios)
 - [Coming next](#coming-next)
 
 ---
@@ -1056,6 +1057,166 @@ fails. A negative skew (IHSG) says those extreme days are mostly crashes.
 
 ---
 
+## Portfolios
+
+**Answers:** if you split your money over several stocks, how much does the whole thing swing,
+and which stock is responsible for most of that swing?
+
+### Weights and the portfolio's return
+
+```
+weight w_i       = money in stock i ÷ total money          (the weights add up to 1, or 100%)
+portfolio return = w₁ × r₁ + w₂ × r₂ + … + wₙ × rₙ
+```
+
+The return is simply the weighted average. **The risk is not.** That gap is diversification.
+
+### Two stocks: the formula to learn first
+
+```
+σ_p² = w₁² σ₁²  +  w₂² σ₂²  +  2 × w₁ × w₂ × ρ × σ₁ × σ₂
+       stock 1     stock 2     how they move together (ρ = correlation)
+```
+
+The last part, `ρ × σ₁ × σ₂`, is the **covariance** of the two stocks
+([building blocks](#building-blocks)).
+
+**Worked example (the one in the tests):** Rp10 juta split 50/50. Stock A swings 20% a year,
+stock B 30%, correlation 0,5.
+
+```
+covariance = 0,5 × 0,20 × 0,30 = 0,03
+
+σ_p² = 0,5² × 0,20²  +  0,5² × 0,30²  +  2 × 0,5 × 0,5 × 0,03
+     = 0,25 × 0,04   +  0,25 × 0,09   +  0,015
+     = 0,010         +  0,0225        +  0,015      = 0,0475
+σ_p  = √0,0475 = 21,79%
+
+if they moved as one:  0,5 × 20% + 0,5 × 30% = 25%
+diversification saved: 1 − 21,79 / 25 = 12,8% of the swing
+```
+
+**What correlation does:**
+
+| Correlation | The mix swings | Why |
+|---|---|---|
+| **1** (always together) | 25,0%, the weighted average | nothing cancels: no saving |
+| **0,5** | 21,8% | on some days one falls while the other doesn't |
+| **0** (unrelated) | 18,0% | half the days they cancel out |
+| **−1** (always opposite) | 5,0% | they almost cancel completely |
+
+Any correlation below 1 makes the mix swing **less** than the average of its parts. That's the
+"free lunch": less risk without giving up return.
+
+### Many stocks: the covariance matrix
+
+With more stocks, every **pair** needs its covariance. Put them in a table, the covariance
+matrix Σ (sigma). For the example:
+
+```
+          A       B
+  A    0,04    0,03         diagonal = each stock's variance (σ²)
+  B    0,03    0,09         the rest = covariance of each pair
+```
+
+Then the same formula, written for any number of stocks:
+
+```
+σ_p² = wᵀ Σ w        ("w-transpose sigma w": every pair's covariance × both weights, all added up)
+```
+
+Step by step for the example (w = 0,5 and 0,5):
+
+```
+Σ w  = (0,04 × 0,5 + 0,03 × 0,5,   0,03 × 0,5 + 0,09 × 0,5) = (0,035,  0,06)
+wᵀΣw = 0,5 × 0,035 + 0,5 × 0,06 = 0,0475     ✓ the same as the 2-stock formula
+```
+
+Per year: the daily covariances × 241 (like variance, it grows in a straight line with time).
+
+**The limit:** with 4 stocks there are 4 variances but 6 pairs; with 20 stocks, 20 variances
+but 190 pairs. As you add stocks, the pairs dominate: the portfolio's risk tends toward the
+**average covariance**. The stocks' own stories cancel out; the part they share (the market)
+doesn't. That's why diversification cuts risk a lot at first, then less and less.
+
+### Risk contribution: who carries the risk?
+
+```
+risk contribution of stock i = w_i × (Σ w)_i ÷ σ_p
+share of the risk            = risk contribution ÷ σ_p        (the shares add up to 100%)
+```
+
+`(Σ w)_i` is stock i's covariance with the whole portfolio. A stock that swings a lot **and**
+moves with the others carries more risk than its weight.
+
+**Example:**
+
+```
+A: 0,5 × 0,035 ÷ 0,2179 = 8,03%   →  8,03 ÷ 21,79 = 37% of the risk
+B: 0,5 × 0,06  ÷ 0,2179 = 13,77%  → 13,77 ÷ 21,79 = 63% of the risk
+                 total = 21,79% = σ_p   ✓
+```
+
+Same money in each (50/50), but B carries 63% of the risk.
+
+### From weights to real lots
+
+On IDX you buy in **lots of 100 shares**, so "20% in BBCA" has to be rounded.
+
+```
+1. Round down:  lots = ⌊ budget × w ÷ (price × 100) ⌋
+2. With the cash left, add one lot at a time to the stock furthest below its target
+   (in rupiah), if it's more than half a lot short and the cash covers it.
+```
+
+**Example:** Rp10 juta split equally over 5 stocks (Rp2 juta each), prices of 16 Dec 2026:
+
+| Stock | Price | 1 lot | Round down | Cost | Short of Rp2 juta |
+|---|---|---|---|---|---|
+| BBCA | 5.700 | 570.000 | 3 | 1.710.000 | 290.000 |
+| BBRI | 2.880 | 288.000 | 6 | 1.728.000 | 272.000 |
+| TLKM | 2.140 | 214.000 | 9 | 1.926.000 | 74.000 |
+| ASII | 5.525 | 552.500 | 3 | 1.657.500 | **342.500** |
+| ADRO | 2.320 | 232.000 | 8 | 1.856.000 | 144.000 |
+| | | | | 8.877.500 | cash left 1.122.500 |
+
+```
+ASII is furthest short (342.500 > half a lot 276.250): +1 lot → cash 570.000
+BBCA next (290.000 > half a lot 285.000), costs exactly 570.000: +1 lot → cash 0
+BBRI is still 272.000 short, but there's no cash left.
+Result: 4, 6, 9, 4, 8 lots.
+```
+
+Expensive shares round badly with small money: one BBCA lot is already 5,7% of Rp10 juta.
+
+### Real numbers (5 years, equal split)
+
+| Mix | If they moved as one | The mix really | Saved | VaR 99% of the mix | Each alone, weighted |
+|---|---|---|---|---|---|
+| BBCA BBRI TLKM ASII (your watchlist) | 30,0% | **22,4%** | 25% | Rp371.000 | Rp491.000 |
+| + ADRO | 32,4% | **21,8%** | 33% | Rp352.000 | Rp515.000 |
+
+Correlations: BBCA–BBRI 0,60 (both banks: they protect each other least) · TLKM–ASII 0,31 ·
+ADRO with the others only 0,17–0,23 (coal follows its own story).
+
+Adding ADRO, the **bumpiest stock** (42,1% alone), made the mix **calmer** (22,4% → 21,8%),
+because it moves so differently from the rest.
+
+**What it means for your money:** Rp10 juta in one of these stocks swings about Rp2,7–4,2 juta
+in a normal year. Split over five, about **Rp2,2 juta**. On a 1-in-100 bad day you'd lose at
+least about Rp352.000 instead of about Rp515.000. Same stocks, same expected return, less
+jumping around. But the mix still swings more than IHSG (17,9%): five stocks remove part of
+the stocks' own stories, not the market.
+
+**Simplification:** the formulas assume the weights stay fixed every day. In reality, a stock
+that rises becomes a bigger part of your money until you **rebalance** (Phase 2c).
+
+**Code:** `portfolio_vol()`, `risk_contributions()`, `to_lots()` in
+[src/quant/portfolio.py](../src/quant/portfolio.py); `uv run quant-portfolio` (your watchlist)
+or `uv run quant-portfolio BBCA ADRO --weights 70,30`.
+
+---
+
 ## Coming next
 
 Added here as each step is built (see [progress.md](progress.md)):
@@ -1064,3 +1225,5 @@ Added here as each step is built (see [progress.md](progress.md)):
   calm and storm periods (GARCH).
 - **Filtered historical simulation**: real past days rescaled to today's volatility (passed the
   backtest for 5 of 6 in the fat-tails note).
+- **Choosing the weights (Phase 2b)**: minimum-variance, risk parity, the efficient frontier,
+  and shrinking a noisy covariance matrix (Ledoit-Wolf).
