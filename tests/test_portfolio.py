@@ -11,8 +11,8 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from quant.portfolio import (align, parse, portfolio_vol, risk_contributions, to_lots,
-                             weighted_avg_vol)
+from quant.portfolio import (align, inverse_vol, make_split, parse, portfolio_vol,
+                             risk_contributions, to_lots, weighted_avg_vol)
 
 
 def cov2(s1: float, s2: float, rho: float) -> np.ndarray:
@@ -90,3 +90,32 @@ def test_parse():
                 ["BBCA", "BBRI", "--weights"]):
         with pytest.raises(ValueError):
             parse(bad)
+
+
+# ---------- 2b: ways to split ----------
+
+# Test 8: inverse volatility by hand: swings 20% and 40%
+#   calmness 1/0,20 = 5 and 1/0,40 = 2,5, total 7,5 -> weights 5/7,5 = 2/3 and 2,5/7,5 = 1/3
+#   each then shakes the portfolio the same on its own: 2/3 x 20% = 1/3 x 40% = 13,3%
+def test_inverse_vol_by_hand():
+    w = inverse_vol(cov2(0.20, 0.40, 0.3))
+    assert w == pytest.approx([2 / 3, 1 / 3])
+    assert w[0] * 0.20 == pytest.approx(w[1] * 0.40)
+
+
+# Test 9: equal swings -> equal weights; the weights always add up to 1, none negative
+#   (5 stocks with the real swings of BBCA BBRI TLKM ASII ADRO -> 23,6 21,4 19,3 20,7 15,0%)
+def test_inverse_vol_real_swings():
+    assert inverse_vol(cov2(0.30, 0.30, 0.5)) == pytest.approx([0.5, 0.5])
+    vols = np.array([0.268, 0.296, 0.329, 0.306, 0.421])
+    w = inverse_vol(np.diag(vols ** 2))
+    assert w.sum() == pytest.approx(1) and (w > 0).all()
+    assert w == pytest.approx([0.236, 0.214, 0.193, 0.207, 0.150], abs=0.001)
+
+
+# Test 10: with 2 stocks, inverse volatility splits the RISK exactly 50/50
+#   (whatever the correlation: both stocks have the same w x sigma)
+def test_two_stocks_inverse_vol_equal_risk():
+    sp = make_split("inverse volatility", inverse_vol(HAND), HAND)
+    assert sp.risk_share == pytest.approx([0.5, 0.5])
+    assert sp.vol == pytest.approx(portfolio_vol(sp.weights, HAND))

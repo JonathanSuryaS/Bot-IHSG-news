@@ -7,6 +7,8 @@
 So far (2a): portfolio volatility from the covariance matrix, how much
 diversification saves, each stock's share of the risk (risk contribution),
 and turning weights into real IDX lots of 100 shares.
+2b, piece by piece: other ways to split the money, compared side by side
+(1. inverse volatility).
 Formulas explained: docs/formulas.md, section "Portfolios".
 
 Simplification: the weights are held constant every day (as if you topped up
@@ -81,6 +83,30 @@ def weighted_avg_vol(weights, cov) -> float:
     return float(w @ np.sqrt(np.diag(s)))
 
 
+# ---------- ways to split (2b) ----------
+
+def inverse_vol(cov) -> np.ndarray:
+    """Calmer stocks get more money: weight_i = (1 / sigma_i) / sum of (1 / sigma_j).
+    Each stock then shakes the portfolio by the same amount ON ITS OWN
+    (w_i x sigma_i is equal). Ignores how the stocks move together."""
+    calm = 1 / np.sqrt(np.diag(np.asarray(cov, float)))
+    return calm / calm.sum()
+
+
+@dataclass
+class Split:
+    name: str
+    weights: np.ndarray
+    vol: float                     # the mix's swing per year with these weights
+    risk_share: np.ndarray         # each stock's share of that swing
+
+
+def make_split(name: str, weights, cov) -> Split:
+    w = np.asarray(weights, float)
+    vol = portfolio_vol(w, cov)
+    return Split(name, w, vol, risk_contributions(w, cov) / vol)
+
+
 def to_lots(weights, prices, budget: float = INVEST, lot: int = LOT) -> tuple[np.ndarray, float]:
     """Turn target weights into whole lots -> (lots per stock, cash left).
 
@@ -151,6 +177,7 @@ class PortfolioReport:
     cash: float
     held_vol: float                # volatility of what you actually bought (cash = 0 risk)
     skipped: list[str] = field(default_factory=list)   # codes without prices
+    splits: list[Split] = field(default_factory=list)  # ways to split, compared (2b)
 
     @property
     def saved(self) -> float:
@@ -208,7 +235,17 @@ def analyze(codes: list[str], weights=None, years: int = 5, engine=None) -> Port
         port_var99=var_historical(port, 0.99), port_es99=expected_shortfall(port, 0.99),
         prices=prices, price_date=max(d for _, d in closes), lots=lots, cash=cash,
         held_vol=portfolio_vol(held, cov), skipped=skipped,
+        splits=ways_to_split(w, weights is not None, cov),
     )
+
+
+def ways_to_split(w, custom: bool, cov) -> list[Split]:
+    """Your split (if you gave one), the equal split, then each 2b method."""
+    n = len(w)
+    rows = [make_split("your split", w, cov)] if custom else []
+    rows.append(make_split("equal", np.full(n, 1 / n), cov))
+    rows.append(make_split("inverse volatility", inverse_vol(cov), cov))
+    return rows
 
 
 # ---------- command ----------
@@ -314,9 +351,29 @@ def print_report(r: PortfolioReport) -> None:
     print(f"  most linked {hi[1]}–{hi[2]} {num(hi[0], 2)} · least linked {lo[1]}–{lo[2]} {num(lo[0], 2)}"
           "  (lower = more risk cancels out)")
 
+    print_splits(r)
+
     print(f"\nBUYING IT FOR REAL  (Rp10 juta, 1 lot = {LOT} shares, prices of {day(r.price_date)})")
     print(f"  {'':<8}{'price':>9}{'lots':>6}{'cost':>15}{'weight':>9}{'target':>9}")
     for c, p, n, cost, w in zip(r.codes, r.prices, r.lots, r.cost, r.weights):
         print(f"  {c:<8}{'Rp' + num(p, 0):>9}{n:>6}{rupiah(cost):>15}{pct(cost / INVEST):>9}{pct(w):>9}")
     print(f"  {'cash left':<23}{rupiah(r.cash):>15}{pct(r.cash / INVEST):>9}")
     print(f"  What you hold swings {pct(r.held_vol)} per year (the cash doesn't swing).")
+
+
+SPLIT_NOTES = {
+    "equal": "the same money in each",
+    "inverse volatility": "calmer stocks get more: weight = (1 ÷ swing) ÷ total",
+}
+
+
+def print_splits(r: PortfolioReport) -> None:
+    print("\nWAYS TO SPLIT  (same stocks, different weights)")
+    print(f"  {'':<20}" + "".join(f"{c:>6}" for c in r.codes) + f"{'mix swings':>12}  biggest risk")
+    for sp in r.splits:
+        top = int(np.argmax(sp.risk_share))
+        print(f"  {sp.name:<20}" + "".join(f"{pct(x, 0):>6}" for x in sp.weights)
+              + f"{pct(sp.vol):>12}  {r.codes[top]} {pct(sp.risk_share[top], 0)}")
+    for sp in r.splits:
+        if sp.name in SPLIT_NOTES:
+            print(f"  · {sp.name}: {SPLIT_NOTES[sp.name]}")

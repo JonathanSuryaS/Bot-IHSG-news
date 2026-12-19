@@ -36,6 +36,7 @@ Every section ends with **What it means for your money**, using one story: you p
 - [VaR backtest and the Kupiec test](#var-backtest-and-the-kupiec-test)
 - [Skew and kurtosis](#skew-and-kurtosis)
 - [Portfolios](#portfolios)
+- [Ways to split](#ways-to-split)
 - [Coming next](#coming-next)
 
 ---
@@ -1214,6 +1215,73 @@ that rises becomes a bigger part of your money until you **rebalance** (Phase 2c
 **Code:** `portfolio_vol()`, `risk_contributions()`, `to_lots()` in
 [src/quant/portfolio.py](../src/quant/portfolio.py); `uv run quant-portfolio` (your watchlist)
 or `uv run quant-portfolio BBCA ADRO --weights 70,30`.
+
+---
+
+## Ways to split
+
+**Answers:** instead of choosing the weights yourself, which rule should choose them?
+Built one at a time (Phase 2b). `uv run quant-portfolio` compares them in the table
+**"WAYS TO SPLIT"**: the same stocks, different weights, side by side.
+
+| # | Way | The idea in one line | Status |
+|---|---|---|---|
+| 0 | Equal (1/N) | the same money in each | ✅ |
+| 1 | Inverse volatility | calmer stocks get more money | ✅ |
+| 2 | Risk parity | every stock causes the same risk, counting how they move together | next |
+| 3 | Minimum-variance | the calmest mix possible | later |
+| 4 | Efficient frontier | the best past return for each risk level, and its trap | later |
+
+### 1. Inverse volatility
+
+**The problem it fixes:** with equal money, the bumpiest stock shakes the portfolio the most.
+In the 5-stock equal split, ADRO (42% a year) causes 24% of the risk with 20% of the money.
+
+**Formula**
+
+```
+calmness of stock i = 1 ÷ σ_i
+weight w_i          = calmness_i ÷ (sum of everyone's calmness)
+```
+
+**Worked example (2 stocks, in the tests):** swings 20% and 40%.
+
+```
+calmness:  1 ÷ 0,20 = 5      1 ÷ 0,40 = 2,5      total 7,5
+weights:   5 ÷ 7,5 = 2/3     2,5 ÷ 7,5 = 1/3
+check:     2/3 × 20% = 13,3%     1/3 × 40% = 13,3%     ← the same
+```
+
+**Why it works:** every stock gets `w × σ` equal, so **on its own each stock shakes your money by
+the same amount.** The bumpy one simply gets less money.
+
+**Real numbers (5 years):**
+
+| Stock | Swing σ | 1 ÷ σ | Weight | Of Rp10 juta | w × σ |
+|---|---|---|---|---|---|
+| BBCA | 26,8% | 3,73 | **23,6%** | Rp2,36 juta | 6,3% |
+| BBRI | 29,6% | 3,38 | **21,4%** | Rp2,14 juta | 6,3% |
+| TLKM | 32,9% | 3,04 | **19,3%** | Rp1,93 juta | 6,3% |
+| ASII | 30,6% | 3,27 | **20,7%** | Rp2,07 juta | 6,3% |
+| ADRO | 42,1% | 2,38 | **15,0%** | Rp1,50 juta | 6,3% |
+| | | total 15,79 | 100% | Rp10 juta | |
+
+| | Equal | Inverse volatility |
+|---|---|---|
+| The mix swings | 21,8% | **21,6%** |
+| Biggest risk share | ADRO 24% | BBCA 23% |
+
+**How to read it:** the risk is spread more evenly (no stock above 23%), but the total swing
+barely moves: these 5 stocks were already fairly similar. On Rp10 juta, 21,8% → 21,6% is about
+Rp20.000 a year less swinging.
+
+**Special case:** with **2 stocks**, inverse volatility splits the **risk** exactly 50/50,
+whatever their correlation. BBCA + ADRO: 61% / 39% of the money → 50% / 50% of the risk.
+
+**Its weakness:** it looks at each stock **alone** and ignores correlation. BBCA and BBRI are both
+banks (0,60): together they're riskier than this rule thinks. Risk parity (next) counts that.
+
+**Code:** `inverse_vol()` in [src/quant/portfolio.py](../src/quant/portfolio.py).
 
 ---
 
