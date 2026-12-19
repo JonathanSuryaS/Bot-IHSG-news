@@ -30,6 +30,22 @@ LOT = 100          # IDX: you buy in lots of 100 shares
 MIN_DAYS = 241     # fewer common days than a year: too little data for a covariance
 
 
+class NotEnoughStocks(UnknownCode):
+    """Fewer than 2 of the codes have prices, or a code in a custom split has none."""
+
+    def __init__(self, message: str, missing: list[str]):
+        super().__init__(message)
+        self.missing = missing
+
+
+class ShortHistory(ValueError):
+    """The stocks share fewer than MIN_DAYS trading days."""
+
+    def __init__(self, days: int):
+        super().__init__(f"only {days} common trading days; need at least {MIN_DAYS}")
+        self.days = days
+
+
 # ---------- the math (no database) ----------
 
 def align(returns: dict[str, pd.Series]) -> pd.DataFrame:
@@ -162,10 +178,10 @@ def analyze(codes: list[str], weights=None, years: int = 5, engine=None) -> Port
             continue
         rets[code] = daily_returns(prices, calendar)
     if skipped and weights is not None:       # your split can't be kept without them
-        raise UnknownCode(f"no prices for {', '.join(skipped)}")
+        raise NotEnoughStocks(f"no prices for {', '.join(skipped)}", skipped)
     if len(rets) < 2:
-        raise UnknownCode(f"need at least 2 stocks with prices (none for {', '.join(skipped)})"
-                          if skipped else "need at least 2 stocks")
+        raise NotEnoughStocks(f"need at least 2 stocks with prices (none for {', '.join(skipped)})"
+                              if skipped else "need at least 2 stocks", skipped)
 
     codes = list(rets)
     w = np.full(len(codes), 1 / len(codes)) if weights is None else \
@@ -173,7 +189,7 @@ def analyze(codes: list[str], weights=None, years: int = 5, engine=None) -> Port
 
     table = align(rets)
     if len(table) < MIN_DAYS:
-        raise ValueError(f"only {len(table)} common trading days; need at least {MIN_DAYS}")
+        raise ShortHistory(len(table))
     cov = covariance(table)
     port = table @ w
 

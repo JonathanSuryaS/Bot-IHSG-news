@@ -1,0 +1,120 @@
+"""/portfolio [KODE ...]: how risky a group of stocks is together, for Telegram, in Indonesian.
+
+    uv run brief-portfolio                  # your watchlist, equal split
+    uv run brief-portfolio BBCA BBRI ADRO   # any 2 to 10 stocks
+
+Kept simple on purpose: no money, no weights, no lots (those are in the terminal
+command `quant-portfolio`). It answers one question: is this group really
+diversified, and which stock causes the most risk? Never "buy these weights".
+
+The numbers come from quant.portfolio.analyze() (the same as `quant-portfolio`).
+Formulas explained: docs/formulas.md, section "Portfolios".
+"""
+
+from __future__ import annotations
+
+import sys
+from datetime import date, datetime
+
+from brief.holidays import WIB
+from brief.risiko import STALE_DAYS, _is_database_problem, tgl
+from quant.portfolio import NotEnoughStocks, PortfolioReport, ShortHistory
+from quant.risk import num, pct
+
+USAGE = ("Format: /portfolio  (watchlist kamu)  atau  /portfolio KODE KODE ... "
+         "(2 sampai 10 saham, contoh: /portfolio BBCA BBRI ADRO)")
+MAX_CODES = 10
+YEARS = 5
+
+
+def verdict(saved: float) -> str:
+    """How much mixing cut the swing, in words."""
+    if saved >= 0.30:
+        return "✅ Terdiversifikasi baik: saham-saham ini sering bergerak beda arah"
+    if saved >= 0.15:
+        return "🙂 Cukup terdiversifikasi"
+    return "⚠️ Kurang terdiversifikasi: saham-saham ini sering naik-turun bersama"
+
+
+def render(r: PortfolioReport, today: date | None = None, from_watchlist: bool = False) -> str:
+    today = today or datetime.now(WIB).date()
+    title = "Watchlist kamu sebagai satu portofolio" if from_watchlist else "Portofolio"
+    L = [f"📦 {title}",
+         f"{' · '.join(r.codes)}",
+         f"Bobot sama · {r.years} tahun terakhir ({tgl(r.start)} → {tgl(r.end)})"]
+    if r.skipped:
+        L.append(f"({', '.join(r.skipped)} dilewati: belum ada di database harga)")
+    first = min(r.first_day.values())
+    late = [c for c, d in r.first_day.items() if (d - first).days > 30]
+    if late:
+        L.append(f"⚠️ Riwayat {', '.join(late)} lebih pendek; semua dihitung sejak {tgl(r.start)}")
+
+    # swing together vs apart
+    L += ["", "🎢 Naik-turun gabungan",
+          f"Bersama: {pct(r.port_vol)} per tahun",
+          f"Kalau bergerak kompak: {pct(r.avg_vol)} (rata-rata masing-masing)",
+          f"→ Diversifikasi memangkas {pct(r.saved, 0)} gejolak",
+          verdict(r.saved)]
+
+    # who carries the risk, biggest first
+    L += ["", "🎯 Penyumbang risiko (porsi risiko vs porsi dana)"]
+    order = sorted(range(len(r.codes)), key=lambda i: -r.risk_share[i])
+    for i in order:
+        share, w = r.risk_share[i], r.weights[i]
+        mark = " ▲" if share > w * 1.1 else " ▼" if share < w * 0.9 else ""
+        L.append(f"{r.codes[i]}: {pct(share, 0)} risiko ({pct(w, 0)} dana){mark}")
+    top = order[0]
+    if r.risk_share[top] > r.weights[top] * 1.1:
+        L.append(f"{r.codes[top]} menyumbang risiko paling besar, lebih dari porsi dananya")
+
+    # most and least linked pair
+    pairs = [(r.corr.loc[a, b], a, b) for i, a in enumerate(r.codes) for b in r.codes[i + 1:]]
+    hi, lo = max(pairs), min(pairs)
+    L += ["", "🔗 Seberapa searah (korelasi, 1 = selalu searah)",
+          f"Paling searah: {hi[1]}–{hi[2]} {num(hi[0], 2)} → paling sedikit saling melindungi"]
+    if len(pairs) > 1:
+        L.append(f"Paling beda: {lo[1]}–{lo[2]} {num(lo[0], 2)} → paling banyak saling melindungi")
+
+    L.append("")
+    age = (today - r.end.date()).days
+    if age > STALE_DAYS:
+        L.append(f"⚠️ Harga terakhir {tgl(r.end)} ({age} hari lalu): database belum diperbarui")
+    L.append("ℹ️ Mengukur risiko dari data historis, bukan saran beli atau jaminan ke depan.")
+    return "\n".join(L)
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = " ".join(sys.argv[1:] if argv is None else argv).replace(",", " ").split()
+    codes = list(dict.fromkeys(a.upper().removesuffix(".JK") for a in args))
+    if any(not c.isalpha() for c in codes) or len(codes) == 1 or len(codes) > MAX_CODES:
+        print(USAGE)
+        return 2
+
+    from quant.portfolio import analyze, watchlist_codes
+
+    from_watchlist = not codes
+    try:
+        codes = codes or watchlist_codes()
+        report = analyze(codes, years=YEARS)
+    except NotEnoughStocks as e:
+        missing = f" Tidak ada di database: {', '.join(e.missing)}." if e.missing else ""
+        where = "Watchlist kamu" if from_watchlist else "Daftar ini"
+        print(f"{where} perlu minimal 2 saham yang ada di database harga (IHSG + saham IDX80).{missing}")
+        return 1
+    except ShortHistory as e:
+        print(f"Riwayat bersama terlalu pendek ({e.days} hari bursa; perlu minimal 241). "
+              "Ada saham yang baru tercatat? Coba tanpa saham itu.")
+        return 1
+    except Exception as e:     # database not running, .env missing, ...
+        if _is_database_problem(e):
+            print("Database harga belum aktif (PostgreSQL mati atau belum diatur). Coba lagi nanti.")
+        else:
+            print(f"Gagal menghitung portofolio ({type(e).__name__}). Coba lagi nanti.")
+        print(f"portfolio error: {e}", file=sys.stderr)
+        return 1
+    print(render(report, from_watchlist=from_watchlist))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,20 @@
+---
+name: portfolio
+description: How risky a group of IDX stocks is when held together (combined swing, how much diversification saves, which stock carries the most risk, most and least linked pair), from our price database. Commands are /portfolio (the watchlist) and /portfolio KODE KODE ...
+---
+
+# /portfolio: risk of a group of stocks held together
+
+This is a thin wrapper around a command. Don't add analysis, advice or weights.
+
+Run it like this (the launcher finds the repo by itself):
+`~/.local/bin/ihsg brief-portfolio <args>`
+
+## Procedure
+
+1. Map the user's message to arguments:
+   - `/portfolio` → no arguments (uses the watchlist)
+   - `/portfolio BBCA BBRI ADRO` → `BBCA BBRI ADRO` (2 to 10 codes)
+   - Codes separated by commas are fine; pass them as typed.
+2. Don't compute, change or add any number, and never suggest how much to buy.
+3. Reply with the command's output, unchanged. No preamble, no extra advice.
