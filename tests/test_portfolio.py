@@ -12,7 +12,7 @@ import pandas as pd
 import pytest
 
 from quant.portfolio import (align, inverse_vol, make_split, parse, portfolio_vol,
-                             risk_contributions, to_lots, weighted_avg_vol)
+                             risk_contributions, risk_parity, to_lots, weighted_avg_vol)
 
 
 def cov2(s1: float, s2: float, rho: float) -> np.ndarray:
@@ -119,3 +119,42 @@ def test_two_stocks_inverse_vol_equal_risk():
     sp = make_split("inverse volatility", inverse_vol(HAND), HAND)
     assert sp.risk_share == pytest.approx([0.5, 0.5])
     assert sp.vol == pytest.approx(portfolio_vol(sp.weights, HAND))
+
+
+# Test 11: risk parity, "twins and a loner": 3 stocks, each swinging 20%
+#   A and B move together (correlation 0,8), C is unrelated (0)
+#   equal / inverse vol: 1/3 each, but the risk is 39% / 39% / 22%
+#   risk parity: A, B get a and C gets c with 1,8 x a² = c² -> c = √1,8 x a
+#                2a + 1,342a = 1 -> a = 29,9%, c = 40,2%; risk 1/3 each
+TWINS = 0.04 * np.array([[1, 0.8, 0], [0.8, 1, 0], [0, 0, 1]])
+
+
+def test_risk_parity_twins_and_a_loner():
+    eq = make_split("equal", np.full(3, 1 / 3), TWINS)
+    assert eq.risk_share == pytest.approx([0.391, 0.391, 0.217], abs=0.001)
+    assert inverse_vol(TWINS) == pytest.approx(np.full(3, 1 / 3))    # can't see the twins
+
+    w = risk_parity(TWINS)
+    assert w == pytest.approx([0.299, 0.299, 0.402], abs=0.001)
+    rp = make_split("risk parity", w, TWINS)
+    assert rp.risk_share == pytest.approx(np.full(3, 1 / 3), abs=1e-4)
+    assert rp.vol < eq.vol                                            # 13,9% vs 14,3%
+
+
+# Test 12: with 2 stocks, risk parity = inverse volatility (both give 50/50 risk)
+def test_risk_parity_two_stocks():
+    assert risk_parity(HAND) == pytest.approx(inverse_vol(HAND), abs=1e-4)
+
+
+# Test 13: always positive weights that add up to 1, and equal risk shares
+#   (a 5-stock matrix built from the real swings and correlations of BBCA BBRI TLKM ASII ADRO)
+def test_risk_parity_real_shape():
+    vols = np.array([0.268, 0.296, 0.329, 0.306, 0.421])
+    corr = np.array([[1, .60, .41, .40, .21], [.60, 1, .38, .39, .23], [.41, .38, 1, .31, .17],
+                     [.40, .39, .31, 1, .21], [.21, .23, .17, .21, 1]])
+    cov = corr * np.outer(vols, vols)
+    w = risk_parity(cov)
+    assert w.sum() == pytest.approx(1) and (w > 0).all()
+    share = risk_contributions(w, cov) / portfolio_vol(w, cov)
+    assert share == pytest.approx(np.full(5, 0.2), abs=1e-4)
+    assert w == pytest.approx([0.217, 0.198, 0.198, 0.210, 0.178], abs=0.002)

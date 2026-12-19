@@ -1228,8 +1228,8 @@ Built one at a time (Phase 2b). `uv run quant-portfolio` compares them in the ta
 |---|---|---|---|
 | 0 | Equal (1/N) | the same money in each | ✅ |
 | 1 | Inverse volatility | calmer stocks get more money | ✅ |
-| 2 | Risk parity | every stock causes the same risk, counting how they move together | next |
-| 3 | Minimum-variance | the calmest mix possible | later |
+| 2 | Risk parity | every stock causes the same risk, counting how they move together | ✅ |
+| 3 | Minimum-variance | the calmest mix possible | next |
 | 4 | Efficient frontier | the best past return for each risk level, and its trap | later |
 
 ### 1. Inverse volatility
@@ -1282,6 +1282,86 @@ whatever their correlation. BBCA + ADRO: 61% / 39% of the money → 50% / 50% of
 banks (0,60): together they're riskier than this rule thinks. Risk parity (next) counts that.
 
 **Code:** `inverse_vol()` in [src/quant/portfolio.py](../src/quant/portfolio.py).
+
+### 2. Risk parity
+
+**The problem it fixes:** inverse volatility looks at each stock alone. It can't see two stocks
+that are really **one bet split in two**.
+
+**Example: twins and a loner (in the tests).** 3 stocks, each swinging 20%. A and B are twins
+(correlation 0,8: think two banks). C is a loner (correlation 0 with both).
+
+| | A | B | C |
+|---|---|---|---|
+| Money (equal = inverse volatility, since all swing 20%) | 33% | 33% | 33% |
+| **Risk** | **39%** | **39%** | 22% |
+
+The twins cause 78% of the risk with 67% of the money.
+
+**The rule:** move money until **every stock causes the same share of the risk** (1/N each).
+
+**By hand for the example.** Call the twins' weight `a` and the loner's `c`. Using the risk
+contribution formula (`w × (Σw)` ÷ σ_p, [above](#risk-contribution-who-carries-the-risk)):
+
+```
+twin A:  a × (0,04a + 0,032a + 0) = 0,072 a²     (its own part + its twin's part)
+loner C: c × (0,04c)              = 0,04 c²
+equal risk:  0,072 a² = 0,04 c²   →  c = √1,8 × a = 1,342 a
+add to 100%: a + a + 1,342 a = 1  →  a = 29,9%,  c = 40,2%
+```
+
+| | A | B | C | Mix swings |
+|---|---|---|---|---|
+| Equal / inverse volatility | 33% | 33% | 33% | 14,3% |
+| **Risk parity** | **30%** | **30%** | **40%** | **13,9%** |
+| Risk share | 33% | 33% | 33% | |
+
+**How the code does it (no formula with real stocks): fix and repeat**
+
+```
+start with equal money
+repeat:
+   1. each stock's share of the risk
+   2. new weight = old weight × √(target share ÷ its share now)
+         too much risk → the ratio is below 1 → less money
+         too little    → above 1 → more money
+   3. rescale so the weights add up to 100%
+until every share is within 0,01% of the target
+```
+
+(The √ makes each step half as big as a full correction, so it settles smoothly instead of
+overshooting.)
+
+**Real numbers: it settles in about 4 rounds** (BBCA BBRI TLKM ASII ADRO, target 20% each):
+
+| Round | BBCA | BBRI | TLKM | ASII | ADRO | ADRO's risk share |
+|---|---|---|---|---|---|---|
+| 0 (equal) | 20,0% | 20,0% | 20,0% | 20,0% | 20,0% | **23,7%** |
+| 1 | 21,1% | 20,0% | 19,9% | 20,7% | 18,3% | 20,9% |
+| 2 | 21,5% | 19,9% | 19,9% | 20,9% | 17,9% | 20,2% |
+| 4 | **21,7%** | **19,8%** | **19,8%** | **21,0%** | **17,8%** | **20,0%** ✓ |
+
+**Inverse volatility vs risk parity**
+
+| | BBCA | BBRI | TLKM | ASII | ADRO | Mix swings |
+|---|---|---|---|---|---|---|
+| Inverse vol: money | 23,7% | 21,4% | 19,2% | 20,7% | 15,1% | 21,6% |
+| Inverse vol: **risk** | **22,5%** | **22,3%** | 19,5% | 19,9% | **15,7%** | |
+| Risk parity: money | 21,7% | 19,8% | 19,8% | 21,0% | 17,8% | 21,7% |
+| Risk parity: risk | 20% | 20% | 20% | 20% | 20% | |
+
+**How to read it:** inverse volatility put too much into the two banks (together about 45% of the
+risk) because it didn't see that they move together (0,60). And it gave too little to ADRO: ADRO
+is bumpy, but a loner (correlation ~0,2), so it calms the mix more than its swing suggests. Risk
+parity takes money from the banks and gives it to ADRO.
+
+**Note:** risk parity is about **spreading** the risk fairly, not making it as small as possible.
+Here its mix (21,7%) swings slightly more than inverse volatility's (21,6%). The calmest mix is
+the next method.
+
+**Special case:** with 2 stocks, risk parity and inverse volatility give the same weights.
+
+**Code:** `risk_parity()` in [src/quant/portfolio.py](../src/quant/portfolio.py).
 
 ---
 

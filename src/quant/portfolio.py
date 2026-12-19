@@ -8,7 +8,7 @@ So far (2a): portfolio volatility from the covariance matrix, how much
 diversification saves, each stock's share of the risk (risk contribution),
 and turning weights into real IDX lots of 100 shares.
 2b, piece by piece: other ways to split the money, compared side by side
-(1. inverse volatility).
+(1. inverse volatility, 2. risk parity).
 Formulas explained: docs/formulas.md, section "Portfolios".
 
 Simplification: the weights are held constant every day (as if you topped up
@@ -91,6 +91,24 @@ def inverse_vol(cov) -> np.ndarray:
     (w_i x sigma_i is equal). Ignores how the stocks move together."""
     calm = 1 / np.sqrt(np.diag(np.asarray(cov, float)))
     return calm / calm.sum()
+
+
+def risk_parity(cov, tol: float = 1e-4, max_rounds: int = 1000) -> np.ndarray:
+    """Every stock causes the same share of the risk (1/N each), counting how
+    the stocks move together. No formula: fix and repeat.
+        start equal; each round: new w = w x sqrt(target share / share now),
+        rescale to add up to 1; stop when every share is within `tol` of 1/N."""
+    s = np.asarray(cov, float)
+    n = len(s)
+    target = 1 / n
+    w = np.full(n, target)
+    for _ in range(max_rounds):
+        share = risk_contributions(w, s) / portfolio_vol(w, s)
+        if np.abs(share - target).max() < tol:
+            break
+        w = w * np.sqrt(target / share)
+        w = w / w.sum()
+    return w
 
 
 @dataclass
@@ -245,6 +263,7 @@ def ways_to_split(w, custom: bool, cov) -> list[Split]:
     rows = [make_split("your split", w, cov)] if custom else []
     rows.append(make_split("equal", np.full(n, 1 / n), cov))
     rows.append(make_split("inverse volatility", inverse_vol(cov), cov))
+    rows.append(make_split("risk parity", risk_parity(cov), cov))
     return rows
 
 
@@ -364,6 +383,7 @@ def print_report(r: PortfolioReport) -> None:
 SPLIT_NOTES = {
     "equal": "the same money in each",
     "inverse volatility": "calmer stocks get more: weight = (1 ÷ swing) ÷ total",
+    "risk parity": "every stock causes the same share of the risk (counts how they move together)",
 }
 
 
@@ -372,8 +392,10 @@ def print_splits(r: PortfolioReport) -> None:
     print(f"  {'':<20}" + "".join(f"{c:>6}" for c in r.codes) + f"{'mix swings':>12}  biggest risk")
     for sp in r.splits:
         top = int(np.argmax(sp.risk_share))
+        biggest = (f"all equal ({pct(sp.risk_share[top], 0)})"
+                   if np.ptp(sp.risk_share) < 0.005 else f"{r.codes[top]} {pct(sp.risk_share[top], 0)}")
         print(f"  {sp.name:<20}" + "".join(f"{pct(x, 0):>6}" for x in sp.weights)
-              + f"{pct(sp.vol):>12}  {r.codes[top]} {pct(sp.risk_share[top], 0)}")
+              + f"{pct(sp.vol):>12}  {biggest}")
     for sp in r.splits:
         if sp.name in SPLIT_NOTES:
             print(f"  · {sp.name}: {SPLIT_NOTES[sp.name]}")
