@@ -1277,7 +1277,7 @@ Built one at a time (Phase 2b). `uv run quant-portfolio` compares them in the ta
 | 1 | Inverse volatility | calmer stocks get more money | ✅ |
 | 2 | Risk parity | every stock causes the same risk, counting how they move together | ✅ |
 | 3 | Minimum-variance | the calmest mix possible | ✅ |
-| 4 | Efficient frontier | the best past return for each risk level, and its trap | next |
+| 4 | Efficient frontier | the best past return for each risk level, and its trap | ✅ |
 
 ### 1. Inverse volatility
 
@@ -1508,6 +1508,103 @@ lopsided (BBCA 31%, ADRO 14%).
 
 **Code:** `min_variance()` in [src/quant/portfolio.py](../src/quant/portfolio.py).
 
+### 4. Efficient frontier
+
+**Answers:** for each level of swing, which split **earned the most in the past**? Methods 0–3
+only look at risk. This one adds **return**: Markowitz's full idea (1952). Minimum-variance was
+only its left tip.
+
+**Run it:** `uv run quant-portfolio BBCA BBRI TLKM ASII ADRO --frontier`. The usual report, plus
+two tables and a chart saved to `data/frontier.png` (git-ignored).
+
+**The return number:** each stock's average daily return × 241, the simple past average per year.
+
+```
+ADRO: average day +0,14%  →  0,14% × 241 ≈ 33,7% per year
+```
+
+It is **not a forecast** and **not compounded**: a simple average is higher than what you really
+grow by (volatility drag, see the BBCA case study). It's the number Markowitz's method uses.
+
+**How the curve is built:** the same optimizer as minimum-variance, with a third rule:
+
+1. every weight between 0% and 100% (no shorting)
+2. the weights add up to 100%
+3. **the split's past return = a target** (e.g. 15%)
+
+Lowest swing for target 8,4%, then a bit higher, … up to 33,7%: 15 targets, 15 points, joined
+into a curve.
+
+- **Left tip:** the minimum-variance split (lowest swing of all; its return is whatever it is)
+- **Top tip:** 100% in the stock with the best past return. Only it reaches that return
+- **On the curve:** you can't get more past return without more swing
+- **Below the curve:** some other split earned more for the same swing
+
+**Your 5 stocks** (23 Dec 2021 → 16 Dec 2026)
+
+| | BBCA | BBRI | TLKM | ASII | ADRO | Swings | Return/yr |
+|---|---|---|---|---|---|---|---|
+| Each alone: swing | 27% | 30% | 33% | 31% | 42% | | |
+| Each alone: return/yr | 2% | 4% | −2% | 12% | **34%** | | |
+| **Left tip** (= min-variance) | 31% | 15% | 18% | 23% | 14% | 21,5% | 8,4% |
+| | 21% | 13% | 9% | 30% | 28% | 22,6% | 13,8% |
+| | 12% | 10% | 0% | 36% | 42% | 25,5% | 19,2% |
+| | 1% | 7% | 0% | 40% | 52% | 28,2% | 22,8% |
+| | 0% | 0% | 0% | 26% | 74% | 33,9% | 28,3% |
+| **Top tip** | 0% | 0% | 0% | 0% | 100% | 42,1% | 33,7% |
+
+Going up the curve, the money flows into the two **past winners** (ADRO, ASII) and out of the
+past losers (BBCA, TLKM). The curve rises steeply at first (22,6% swing buys 13,8% return), then
+flattens: every extra % of return costs more swing.
+
+**Reading the chart** (`data/frontier.png`): swing on the x-axis, past return on the y-axis.
+
+- The 4 ways to split sit in a cluster at the **left tip** (≈ 21,5–21,8% swing)
+- Equal (10,1%) sits almost on the curve: hard to beat even here
+- BBCA, BBRI and TLKM **alone** are far below the curve: more swing and less return than a mix
+
+**The trap: past returns don't repeat.** The test: build the curve on the **first half** of the 5
+years, then hold its splits through the **second half**.
+
+| Past return/yr | BBCA | BBRI | TLKM | ASII | ADRO |
+|---|---|---|---|---|---|
+| Dec 2021 – Jun 2024 | **16%** | 12% | −5% | 3% | 35% |
+| Jun 2024 – Dec 2026 | **−12%** | −4% | 1% | **22%** | 33% |
+
+The winners changed: BBCA went from +16% to −12%; ASII from +3% to +22%.
+
+| Split (built on the first half) | BBCA | BBRI | TLKM | ASII | ADRO | Promised return | Got | Promised swing | Got |
+|---|---|---|---|---|---|---|---|---|---|
+| Minimum-variance | 33% | 12% | 26% | 20% | 9% | 9,1% | 3,4% | 15,1% | 26,8% |
+| **Middle of the curve** | **57%** | 8% | 0% | 0% | 34% | **22,0%** | **4,0%** | 19,5% | 28,9% |
+| Top of the curve | 0% | 0% | 0% | 0% | 100% | 34,9% | 32,5% | 38,8% | 45,1% |
+| Equal | 20% | 20% | 20% | 20% | 20% | 12,1% | 8,1% | 15,9% | 26,4% |
+
+On Rp10 juta:
+
+- **Middle of the curve:** promised ≈ Rp2,2 juta a year, got ≈ Rp400.000. It bet 57% on BBCA,
+  the first-half winner, just before BBCA fell
+- **Top of the curve:** worked, but only because ADRO happened to keep winning. That's **luck**,
+  not method: all your money in one coal stock, swinging 45%
+- **Equal:** promised less, missed by the least among the mixes (12,1% → 8,1%)
+- **Swing** rose for everyone (15–19% → 26–29%): the second half was a stormier market. But the
+  calm splits stayed the calm ones, while the return ranking flipped completely. And in the
+  second half, **equal (26,4%) swung less than minimum-variance (26,8%)**: the "calmest" split,
+  chosen on old data, wasn't the calmest any more
+
+**Why:** an average return from 2–3 years of data is mostly **noise**. A stock's daily swing
+(≈ 2–3%) is 20 times or more its average day (0,1% or less; BBCA: 1,72% vs 0,007%), so a few
+good or bad months change the average completely. Swings and correlations are far more stable. That's why methods
+0–3 ignore returns, and why professionals rarely use the raw curve: they shrink the return
+guesses toward something modest, cap the weights, or skip returns entirely.
+
+**The lesson for a CV:** knowing *how* to build the frontier is standard; knowing **why it fails
+out of sample** and testing it is what shows real understanding. Step 2c does that properly,
+month by month.
+
+**Code:** `yearly_returns()`, `lowest_swing()`, `frontier()`, `frontier_trap()`, `print_frontier()`,
+`draw_frontier()` in [src/quant/portfolio.py](../src/quant/portfolio.py).
+
 ---
 
 ## Coming next
@@ -1518,5 +1615,5 @@ Added here as each step is built (see [progress.md](progress.md)):
   calm and storm periods (GARCH).
 - **Filtered historical simulation**: real past days rescaled to today's volatility (passed the
   backtest for 5 of 6 in the fat-tails note).
-- **Choosing the weights (Phase 2b/2c)**: the efficient frontier, and shrinking a noisy
-  covariance matrix (Ledoit-Wolf).
+- **Testing the splits (Phase 2c)**: rebalancing month by month on data each split never saw,
+  and shrinking a noisy covariance matrix (Ledoit-Wolf).

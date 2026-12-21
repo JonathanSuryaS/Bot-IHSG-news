@@ -11,9 +11,9 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from quant.portfolio import (align, inverse_vol, make_split, min_variance, parse,
-                             portfolio_vol, risk_contributions, risk_parity, to_lots,
-                             weighted_avg_vol)
+from quant.portfolio import (align, frontier, frontier_trap, inverse_vol, make_split,
+                             min_variance, parse, portfolio_vol, risk_contributions,
+                             risk_parity, to_lots, weighted_avg_vol)
 
 
 def cov2(s1: float, s2: float, rho: float) -> np.ndarray:
@@ -81,9 +81,10 @@ def test_align_keeps_common_days():
 
 # Test 7: the command's arguments
 def test_parse():
-    assert parse([]) == ([], None, 5)
+    assert parse([]) == ([], None, 5, False)
     assert parse(["bbca.jk", "ADRO", "--weights", "70,30", "--years", "10"]) == \
-        (["BBCA", "ADRO"], [70.0, 30.0], 10)
+        (["BBCA", "ADRO"], [70.0, 30.0], 10, False)
+    assert parse(["BBCA", "--frontier", "ADRO"]) == (["BBCA", "ADRO"], None, 5, True)
     for bad in (["BBCA", "BBRI", "--weights", "50,40"],      # doesn't add up to 100
                 ["BBCA", "BBRI", "--weights", "100"],        # one weight for two codes
                 ["BBCA", "BBRI", "--years", "0"],
@@ -207,3 +208,56 @@ def test_min_variance_weights_are_valid():
     w = min_variance(cov)
     assert w.sum() == pytest.approx(1) and (w >= 0).all()
     assert w[1] == pytest.approx(0, abs=1e-4)                  # the bumpier twin is dropped
+
+
+# ---------- 2b piece 4: efficient frontier ----------
+
+# past returns per year for the REAL shape: BBCA 2%, BBRI 4%, TLKM −2%, ASII 12%, ADRO 34%
+REAL_MU = np.array([0.019, 0.044, -0.019, 0.124, 0.337])
+
+
+# Test 18: the left tip is the minimum-variance split, the top tip is all money in
+#   the best past stock (ADRO), and nothing on the curve is shorted
+def test_frontier_tips():
+    curve = frontier(REAL, REAL_MU)
+    assert curve[0].weights == pytest.approx(min_variance(REAL))
+    assert curve[-1].weights == pytest.approx([0, 0, 0, 0, 1], abs=1e-3)
+    assert curve[-1].ret == pytest.approx(0.337, abs=1e-4)
+    for p in curve:
+        assert p.weights.sum() == pytest.approx(1) and (p.weights >= 0).all()
+
+
+# Test 19: along the curve, more return always costs more swing, and each point
+#   is the calmest way to reach its return (no other split beats it)
+def test_frontier_return_costs_swing():
+    curve = frontier(REAL, REAL_MU)
+    rets, vols = [p.ret for p in curve], [p.vol for p in curve]
+    assert rets == sorted(rets) and vols == sorted(vols)
+    eq = np.full(5, 0.2)
+    same_return = min(curve, key=lambda p: abs(p.ret - eq @ REAL_MU))
+    assert same_return.vol <= portfolio_vol(eq, REAL) + 0.002     # equal sits below the curve
+
+
+# Test 20: if the calmest split already earns the most, the curve is a single point
+#   (near-twins: minimum-variance is 100% A, and A also has the better past return)
+def test_frontier_single_point():
+    curve = frontier(cov2(0.20, 0.30, 0.9), [0.10, 0.05])
+    assert len(curve) == 1
+    assert curve[0].weights == pytest.approx([1, 0], abs=1e-4)
+
+
+# Test 21: the trap. A wins in the first half and loses in the second; B the other way.
+#   The curve built on the first half promises a lot and gets much less.
+def test_frontier_trap():
+    rng = np.random.default_rng(7)
+    days = pd.bdate_range("2020-01-01", periods=600)
+    noise = rng.normal(0, 0.01, (600, 2))
+    drift = np.where(np.arange(600)[:, None] < 300, [0.002, -0.001], [-0.002, 0.001])
+    returns = pd.DataFrame(noise + drift, index=days, columns=["A", "B"])
+    trap = frontier_trap(returns)
+    top = next(r for r in trap.rows if r.name == "top of the curve")
+    assert top.weights == pytest.approx([1, 0], abs=1e-3)          # all in last half's winner
+    assert top.promised_ret > 0.2 and top.got_ret < -0.2            # promised big, lost big
+    assert trap.rows[-1].name == "equal"
+
+    assert frontier_trap(returns.iloc[:400]) is None                # halves under a year
