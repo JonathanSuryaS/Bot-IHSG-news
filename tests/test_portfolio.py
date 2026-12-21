@@ -11,8 +11,9 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from quant.portfolio import (align, parse, portfolio_vol, risk_contributions, to_lots,
-                             weighted_avg_vol)
+from quant.portfolio import (align, frontier, frontier_trap, inverse_vol, make_split,
+                             min_variance, parse, portfolio_vol, risk_contributions,
+                             risk_parity, to_lots, weighted_avg_vol)
 
 
 def cov2(s1: float, s2: float, rho: float) -> np.ndarray:
@@ -80,9 +81,10 @@ def test_align_keeps_common_days():
 
 # Test 7: the command's arguments
 def test_parse():
-    assert parse([]) == ([], None, 5)
+    assert parse([]) == ([], None, 5, False)
     assert parse(["bbca.jk", "ADRO", "--weights", "70,30", "--years", "10"]) == \
-        (["BBCA", "ADRO"], [70.0, 30.0], 10)
+        (["BBCA", "ADRO"], [70.0, 30.0], 10, False)
+    assert parse(["BBCA", "--frontier", "ADRO"]) == (["BBCA", "ADRO"], None, 5, True)
     for bad in (["BBCA", "BBRI", "--weights", "50,40"],      # doesn't add up to 100
                 ["BBCA", "BBRI", "--weights", "100"],        # one weight for two codes
                 ["BBCA", "BBRI", "--years", "0"],
@@ -90,3 +92,172 @@ def test_parse():
                 ["BBCA", "BBRI", "--weights"]):
         with pytest.raises(ValueError):
             parse(bad)
+
+
+# ---------- 2b: ways to split ----------
+
+# Test 8: inverse volatility by hand: swings 20% and 40%
+#   calmness 1/0,20 = 5 and 1/0,40 = 2,5, total 7,5 -> weights 5/7,5 = 2/3 and 2,5/7,5 = 1/3
+#   each then shakes the portfolio the same on its own: 2/3 x 20% = 1/3 x 40% = 13,3%
+def test_inverse_vol_by_hand():
+    w = inverse_vol(cov2(0.20, 0.40, 0.3))
+    assert w == pytest.approx([2 / 3, 1 / 3])
+    assert w[0] * 0.20 == pytest.approx(w[1] * 0.40)
+
+
+# Test 9: equal swings -> equal weights; the weights always add up to 1, none negative
+#   (5 stocks with the real swings of BBCA BBRI TLKM ASII ADRO -> 23,6 21,4 19,3 20,7 15,0%)
+def test_inverse_vol_real_swings():
+    assert inverse_vol(cov2(0.30, 0.30, 0.5)) == pytest.approx([0.5, 0.5])
+    vols = np.array([0.268, 0.296, 0.329, 0.306, 0.421])
+    w = inverse_vol(np.diag(vols ** 2))
+    assert w.sum() == pytest.approx(1) and (w > 0).all()
+    assert w == pytest.approx([0.236, 0.214, 0.193, 0.207, 0.150], abs=0.001)
+
+
+# Test 10: with 2 stocks, inverse volatility splits the RISK exactly 50/50
+#   (whatever the correlation: both stocks have the same w x sigma)
+def test_two_stocks_inverse_vol_equal_risk():
+    sp = make_split("inverse volatility", inverse_vol(HAND), HAND)
+    assert sp.risk_share == pytest.approx([0.5, 0.5])
+    assert sp.vol == pytest.approx(portfolio_vol(sp.weights, HAND))
+
+
+# Test 11: risk parity, "twins and a loner": 3 stocks, each swinging 20%
+#   A and B move together (correlation 0,8), C is unrelated (0)
+#   equal / inverse vol: 1/3 each, but the risk is 39% / 39% / 22%
+#   risk parity: A, B get a and C gets c with 1,8 x a² = c² -> c = √1,8 x a
+#                2a + 1,342a = 1 -> a = 29,9%, c = 40,2%; risk 1/3 each
+TWINS = 0.04 * np.array([[1, 0.8, 0], [0.8, 1, 0], [0, 0, 1]])
+
+
+def test_risk_parity_twins_and_a_loner():
+    eq = make_split("equal", np.full(3, 1 / 3), TWINS)
+    assert eq.risk_share == pytest.approx([0.391, 0.391, 0.217], abs=0.001)
+    assert inverse_vol(TWINS) == pytest.approx(np.full(3, 1 / 3))    # can't see the twins
+
+    w = risk_parity(TWINS)
+    assert w == pytest.approx([0.299, 0.299, 0.402], abs=0.001)
+    rp = make_split("risk parity", w, TWINS)
+    assert rp.risk_share == pytest.approx(np.full(3, 1 / 3), abs=1e-4)
+    assert rp.vol < eq.vol                                            # 13,9% vs 14,3%
+
+
+# Test 12: with 2 stocks, risk parity = inverse volatility (both give 50/50 risk)
+def test_risk_parity_two_stocks():
+    assert risk_parity(HAND) == pytest.approx(inverse_vol(HAND), abs=1e-4)
+
+
+REAL_VOLS = np.array([0.268, 0.296, 0.329, 0.306, 0.421])
+REAL_CORR = np.array([[1, .60, .41, .40, .21], [.60, 1, .38, .39, .23], [.41, .38, 1, .31, .17],
+                      [.40, .39, .31, 1, .21], [.21, .23, .17, .21, 1]])
+REAL = REAL_CORR * np.outer(REAL_VOLS, REAL_VOLS)
+
+
+# Test 13: always positive weights that add up to 1, and equal risk shares
+#   (a 5-stock matrix built from the real swings and correlations of BBCA BBRI TLKM ASII ADRO)
+def test_risk_parity_real_shape():
+    cov = REAL
+    w = risk_parity(cov)
+    assert w.sum() == pytest.approx(1) and (w > 0).all()
+    share = risk_contributions(w, cov) / portfolio_vol(w, cov)
+    assert share == pytest.approx(np.full(5, 0.2), abs=1e-4)
+    assert w == pytest.approx([0.217, 0.198, 0.198, 0.210, 0.178], abs=0.002)
+
+
+# Test 14: two unrelated stocks swinging 20% and 40%
+#   w_A = (σ_B² − ρσ_Aσ_B) / (σ_A² + σ_B² − 2ρσ_Aσ_B) = 0,16 / (0,04 + 0,16) = 80%
+#   mix swings √(0,64 x 0,04 + 0,04 x 0,16) = 17,9%: calmer than A alone (20%)
+def test_min_variance_by_hand():
+    cov = cov2(0.20, 0.40, 0)
+    w = min_variance(cov)
+    assert w == pytest.approx([0.8, 0.2], abs=1e-4)
+    assert portfolio_vol(w, cov) == pytest.approx(0.1789, abs=1e-4)
+
+
+# Test 15: near-twins (ρ 0,9) swinging 20% and 30%
+#   the plain formula says 0,036 / 0,022 = 164% A and −64% B (short-selling B)
+#   with no shorting allowed, the calmest allowed split is all in A
+def test_min_variance_never_shorts():
+    cov = cov2(0.20, 0.30, 0.9)
+    plain = np.linalg.solve(cov, np.ones(2))
+    assert plain / plain.sum() == pytest.approx([1.636, -0.636], abs=0.001)
+
+    assert min_variance(cov) == pytest.approx([1, 0], abs=1e-4)
+    assert min_variance(cov / 241) == pytest.approx([1, 0], abs=1e-4)   # daily-sized numbers too
+
+
+# Test 16: on the real shape, no other split swings less, and at the minimum
+#   each stock's risk share equals its money share
+def test_min_variance_is_the_calmest():
+    w = min_variance(REAL)
+    assert w == pytest.approx([0.305, 0.151, 0.176, 0.232, 0.136], abs=0.003)
+    vol = portfolio_vol(w, REAL)
+    for other in (np.full(5, 0.2), inverse_vol(REAL), risk_parity(REAL)):
+        assert vol <= portfolio_vol(other, REAL)
+    assert risk_contributions(w, REAL) / vol == pytest.approx(w, abs=0.002)
+
+
+# Test 17: weights are never negative and add up to 1, even when the plain formula
+#   would short (two bank-like twins plus a loner)
+def test_min_variance_weights_are_valid():
+    corr = np.array([[1, .95, .2], [.95, 1, .2], [.2, .2, 1]])
+    cov = corr * np.outer([0.25, 0.30, 0.40], [0.25, 0.30, 0.40])
+    plain = np.linalg.solve(cov, np.ones(3))
+    assert (plain / plain.sum()).min() < 0                     # the formula wants to short one
+    w = min_variance(cov)
+    assert w.sum() == pytest.approx(1) and (w >= 0).all()
+    assert w[1] == pytest.approx(0, abs=1e-4)                  # the bumpier twin is dropped
+
+
+# ---------- 2b piece 4: efficient frontier ----------
+
+# past returns per year for the REAL shape: BBCA 2%, BBRI 4%, TLKM −2%, ASII 12%, ADRO 34%
+REAL_MU = np.array([0.019, 0.044, -0.019, 0.124, 0.337])
+
+
+# Test 18: the left tip is the minimum-variance split, the top tip is all money in
+#   the best past stock (ADRO), and nothing on the curve is shorted
+def test_frontier_tips():
+    curve = frontier(REAL, REAL_MU)
+    assert curve[0].weights == pytest.approx(min_variance(REAL))
+    assert curve[-1].weights == pytest.approx([0, 0, 0, 0, 1], abs=1e-3)
+    assert curve[-1].ret == pytest.approx(0.337, abs=1e-4)
+    for p in curve:
+        assert p.weights.sum() == pytest.approx(1) and (p.weights >= 0).all()
+
+
+# Test 19: along the curve, more return always costs more swing, and each point
+#   is the calmest way to reach its return (no other split beats it)
+def test_frontier_return_costs_swing():
+    curve = frontier(REAL, REAL_MU)
+    rets, vols = [p.ret for p in curve], [p.vol for p in curve]
+    assert rets == sorted(rets) and vols == sorted(vols)
+    eq = np.full(5, 0.2)
+    same_return = min(curve, key=lambda p: abs(p.ret - eq @ REAL_MU))
+    assert same_return.vol <= portfolio_vol(eq, REAL) + 0.002     # equal sits below the curve
+
+
+# Test 20: if the calmest split already earns the most, the curve is a single point
+#   (near-twins: minimum-variance is 100% A, and A also has the better past return)
+def test_frontier_single_point():
+    curve = frontier(cov2(0.20, 0.30, 0.9), [0.10, 0.05])
+    assert len(curve) == 1
+    assert curve[0].weights == pytest.approx([1, 0], abs=1e-4)
+
+
+# Test 21: the trap. A wins in the first half and loses in the second; B the other way.
+#   The curve built on the first half promises a lot and gets much less.
+def test_frontier_trap():
+    rng = np.random.default_rng(7)
+    days = pd.bdate_range("2020-01-01", periods=600)
+    noise = rng.normal(0, 0.01, (600, 2))
+    drift = np.where(np.arange(600)[:, None] < 300, [0.002, -0.001], [-0.002, 0.001])
+    returns = pd.DataFrame(noise + drift, index=days, columns=["A", "B"])
+    trap = frontier_trap(returns)
+    top = next(r for r in trap.rows if r.name == "top of the curve")
+    assert top.weights == pytest.approx([1, 0], abs=1e-3)          # all in last half's winner
+    assert top.promised_ret > 0.2 and top.got_ret < -0.2            # promised big, lost big
+    assert trap.rows[-1].name == "equal"
+
+    assert frontier_trap(returns.iloc[:400]) is None                # halves under a year

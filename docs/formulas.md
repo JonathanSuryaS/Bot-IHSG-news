@@ -36,6 +36,7 @@ Every section ends with **What it means for your money**, using one story: you p
 - [VaR backtest and the Kupiec test](#var-backtest-and-the-kupiec-test)
 - [Skew and kurtosis](#skew-and-kurtosis)
 - [Portfolios](#portfolios)
+- [Ways to split](#ways-to-split)
 - [Coming next](#coming-next)
 
 ---
@@ -1159,6 +1160,53 @@ B: 0,5 × 0,06  ÷ 0,2179 = 13,77%  → 13,77 ÷ 21,79 = 63% of the risk
 
 Same money in each (50/50), but B carries 63% of the risk.
 
+#### Worked example: BBCA in the equal split (5 stocks, Rp2 juta each)
+
+The report says BBCA carries **18%** of the 21,8% swing. Where it comes from:
+
+**Step 1: how BBCA moves with each stock** (covariance = correlation × σ_BBCA × σ_other,
+σ_BBCA = 0,2679)
+
+| BBCA with… | correlation | other's swing | covariance |
+|---|---|---|---|
+| BBCA (itself) | 1 | 0,2679 | 1 × 0,2679 × 0,2679 = **0,07179** |
+| BBRI | 0,596 | 0,2962 | 0,596 × 0,2679 × 0,2962 = **0,04729** |
+| TLKM | 0,414 | 0,3296 | 0,414 × 0,2679 × 0,3296 = **0,03652** |
+| ASII | 0,396 | 0,3064 | 0,396 × 0,2679 × 0,3064 = **0,03250** |
+| ADRO | 0,214 | 0,4206 | 0,214 × 0,2679 × 0,4206 = **0,02416** |
+
+**Step 2: how BBCA moves with the whole portfolio**, (Σw)_BBCA: weight each row by its money (20%)
+and add
+
+```
+0,2 × (0,07179 + 0,04729 + 0,03652 + 0,03250 + 0,02416) = 0,2 × 0,21226 = 0,04245
+```
+
+**Step 3: times BBCA's own weight:** 0,2 × 0,04245 = **0,00849**
+
+**Step 4: the same for all 5**
+
+| | weight | (Σw)_i | piece = w_i × (Σw)_i | risk share | of the Rp2,18 jt yearly swing |
+|---|---|---|---|---|---|
+| **BBCA** | 20% | 0,04245 | **0,00849** | **17,9%** | ≈ Rp390.000 |
+| BBRI | 20% | 0,04727 | 0,00945 | 19,9% | ≈ Rp434.000 |
+| TLKM | 20% | 0,04739 | 0,00948 | 20,0% | ≈ Rp435.000 |
+| ASII | 20% | 0,04412 | 0,00882 | 18,6% | ≈ Rp405.000 |
+| ADRO | 20% | 0,05626 | 0,01125 | **23,7%** | ≈ Rp516.000 |
+| **Total** | 100% | | **0,0475** = σ_p² | 100% | Rp2,18 juta |
+
+√0,0475 = 0,2179 = the 21,8% mix swing ✓. BBCA's share = 0,00849 ÷ 0,0475 = 17,9% → **18%**.
+(Same thing as the formula above: w × (Σw) ÷ σ_p ÷ σ_p = w × (Σw) ÷ σ_p².)
+
+**Why BBCA lowest, ADRO highest:** two things drive the share: the stock's **own swing**, and
+**how much it moves with the rest**. ADRO is a loner, but its own variance (0,4206² = **0,1769**) is
+more than double BBCA's (0,07179), and that one number dominates. BBCA is calm, and its only strong
+link is BBRI (0,60).
+
+**Link to minimum-variance:** in that split, Step 2 gives the **same number for every stock**
+(0,04631). No swap of money can lower the swing any more, which is why its risk shares equal its
+weights.
+
 ### From weights to real lots
 
 On IDX you buy in **lots of 100 shares**, so "20% in BBCA" has to be rounded.
@@ -1217,6 +1265,348 @@ or `uv run quant-portfolio BBCA ADRO --weights 70,30`.
 
 ---
 
+## Ways to split
+
+**Answers:** instead of choosing the weights yourself, which rule should choose them?
+Built one at a time (Phase 2b). `uv run quant-portfolio` compares them in the table
+**"WAYS TO SPLIT"**: the same stocks, different weights, side by side.
+
+| # | Way | The idea in one line | Status |
+|---|---|---|---|
+| 0 | Equal (1/N) | the same money in each | ✅ |
+| 1 | Inverse volatility | calmer stocks get more money | ✅ |
+| 2 | Risk parity | every stock causes the same risk, counting how they move together | ✅ |
+| 3 | Minimum-variance | the calmest mix possible | ✅ |
+| 4 | Efficient frontier | the best past return for each risk level, and its trap | ✅ |
+
+### 1. Inverse volatility
+
+**The problem it fixes:** with equal money, the bumpiest stock shakes the portfolio the most.
+In the 5-stock equal split, ADRO (42% a year) causes 24% of the risk with 20% of the money.
+
+**Formula**
+
+```
+calmness of stock i = 1 ÷ σ_i
+weight w_i          = calmness_i ÷ (sum of everyone's calmness)
+```
+
+**Worked example (2 stocks, in the tests):** swings 20% and 40%.
+
+```
+calmness:  1 ÷ 0,20 = 5      1 ÷ 0,40 = 2,5      total 7,5
+weights:   5 ÷ 7,5 = 2/3     2,5 ÷ 7,5 = 1/3
+check:     2/3 × 20% = 13,3%     1/3 × 40% = 13,3%     ← the same
+```
+
+**Why it works:** every stock gets `w × σ` equal, so **on its own each stock shakes your money by
+the same amount.** The bumpy one simply gets less money.
+
+**Real numbers (5 years):**
+
+| Stock | Swing σ | 1 ÷ σ | Weight | Of Rp10 juta | w × σ |
+|---|---|---|---|---|---|
+| BBCA | 26,8% | 3,73 | **23,6%** | Rp2,36 juta | 6,3% |
+| BBRI | 29,6% | 3,38 | **21,4%** | Rp2,14 juta | 6,3% |
+| TLKM | 32,9% | 3,04 | **19,3%** | Rp1,93 juta | 6,3% |
+| ASII | 30,6% | 3,27 | **20,7%** | Rp2,07 juta | 6,3% |
+| ADRO | 42,1% | 2,38 | **15,0%** | Rp1,50 juta | 6,3% |
+| | | total 15,79 | 100% | Rp10 juta | |
+
+| | Equal | Inverse volatility |
+|---|---|---|
+| The mix swings | 21,8% | **21,6%** |
+| Biggest risk share | ADRO 24% | BBCA 23% |
+
+**How to read it:** the risk is spread more evenly (no stock above 23%), but the total swing
+barely moves: these 5 stocks were already fairly similar. On Rp10 juta, 21,8% → 21,6% is about
+Rp20.000 a year less swinging.
+
+**Special case:** with **2 stocks**, inverse volatility splits the **risk** exactly 50/50,
+whatever their correlation. BBCA + ADRO: 61% / 39% of the money → 50% / 50% of the risk.
+
+**Its weakness:** it looks at each stock **alone** and ignores correlation. BBCA and BBRI are both
+banks (0,60): together they're riskier than this rule thinks. Risk parity (next) counts that.
+
+**Code:** `inverse_vol()` in [src/quant/portfolio.py](../src/quant/portfolio.py).
+
+### 2. Risk parity
+
+**The problem it fixes:** inverse volatility looks at each stock alone. It can't see two stocks
+that are really **one bet split in two**.
+
+**Example: twins and a loner (in the tests).** 3 stocks, each swinging 20%. A and B are twins
+(correlation 0,8: think two banks). C is a loner (correlation 0 with both).
+
+| | A | B | C |
+|---|---|---|---|
+| Money (equal = inverse volatility, since all swing 20%) | 33% | 33% | 33% |
+| **Risk** | **39%** | **39%** | 22% |
+
+The twins cause 78% of the risk with 67% of the money.
+
+**The rule:** move money until **every stock causes the same share of the risk** (1/N each).
+
+**By hand for the example.** Call the twins' weight `a` and the loner's `c`. Using the risk
+contribution formula (`w × (Σw)` ÷ σ_p, [above](#risk-contribution-who-carries-the-risk)):
+
+```
+twin A:  a × (0,04a + 0,032a + 0) = 0,072 a²     (its own part + its twin's part)
+loner C: c × (0,04c)              = 0,04 c²
+equal risk:  0,072 a² = 0,04 c²   →  c = √1,8 × a = 1,342 a
+add to 100%: a + a + 1,342 a = 1  →  a = 29,9%,  c = 40,2%
+```
+
+| | A | B | C | Mix swings |
+|---|---|---|---|---|
+| Equal / inverse volatility | 33% | 33% | 33% | 14,3% |
+| **Risk parity** | **30%** | **30%** | **40%** | **13,9%** |
+| Risk share | 33% | 33% | 33% | |
+
+**How the code does it (no formula with real stocks): fix and repeat**
+
+```
+start with equal money
+repeat:
+   1. each stock's share of the risk
+   2. new weight = old weight × √(target share ÷ its share now)
+         too much risk → the ratio is below 1 → less money
+         too little    → above 1 → more money
+   3. rescale so the weights add up to 100%
+until every share is within 0,01% of the target
+```
+
+(The √ makes each step half as big as a full correction, so it settles smoothly instead of
+overshooting.)
+
+**Real numbers: it settles in about 4 rounds** (BBCA BBRI TLKM ASII ADRO, target 20% each):
+
+| Round | BBCA | BBRI | TLKM | ASII | ADRO | ADRO's risk share |
+|---|---|---|---|---|---|---|
+| 0 (equal) | 20,0% | 20,0% | 20,0% | 20,0% | 20,0% | **23,7%** |
+| 1 | 21,1% | 20,0% | 19,9% | 20,7% | 18,3% | 20,9% |
+| 2 | 21,5% | 19,9% | 19,9% | 20,9% | 17,9% | 20,2% |
+| 4 | **21,7%** | **19,8%** | **19,8%** | **21,0%** | **17,8%** | **20,0%** ✓ |
+
+**Inverse volatility vs risk parity**
+
+| | BBCA | BBRI | TLKM | ASII | ADRO | Mix swings |
+|---|---|---|---|---|---|---|
+| Inverse vol: money | 23,7% | 21,4% | 19,2% | 20,7% | 15,1% | 21,6% |
+| Inverse vol: **risk** | **22,5%** | **22,3%** | 19,5% | 19,9% | **15,7%** | |
+| Risk parity: money | 21,7% | 19,8% | 19,8% | 21,0% | 17,8% | 21,7% |
+| Risk parity: risk | 20% | 20% | 20% | 20% | 20% | |
+
+**How to read it:** inverse volatility put too much into the two banks (together about 45% of the
+risk) because it didn't see that they move together (0,60). And it gave too little to ADRO: ADRO
+is bumpy, but a loner (correlation ~0,2), so it calms the mix more than its swing suggests. Risk
+parity takes money from the banks and gives it to ADRO.
+
+**Note:** risk parity is about **spreading** the risk fairly, not making it as small as possible.
+Here its mix (21,7%) swings slightly more than inverse volatility's (21,6%). The calmest mix is
+the next method.
+
+**Special case:** with 2 stocks, risk parity and inverse volatility give the same weights.
+
+**Code:** `risk_parity()` in [src/quant/portfolio.py](../src/quant/portfolio.py).
+
+---
+
+### 3. Minimum-variance
+
+**Answers:** of every possible way to split the money, which one swings the least?
+No fairness rule, only "as calm as possible". Variance is swing squared (σ²), so the smallest
+variance is the smallest swing. From Harry Markowitz (1952), the start of modern portfolio theory.
+
+**The surprise: a bumpy stock can make you calmer.** BBCA (26,8%) and ADRO (42,0%), correlation
+0,21:
+
+| BBCA / ADRO | Mix swings |
+|---|---|
+| 100 / 0 | 26,78% |
+| 80 / 20 | 24,64% |
+| **76,2 / 23,8** | **24,58%** ← the lowest |
+| 70 / 30 | 24,74% |
+| 50 / 50 | 27,24% |
+| 0 / 100 | 42,05% |
+
+Putting 24% into the bumpiest stock lowers the swing below BBCA alone, because ADRO mostly moves
+on its own and partly cancels BBCA out. The bottom is also **flat**: 70–80% BBCA all swing about
+24,6–24,7%.
+
+**Formula (2 stocks)**
+
+$$w_A = \frac{\sigma_B^2 - \rho\,\sigma_A\sigma_B}{\sigma_A^2 + \sigma_B^2 - 2\rho\,\sigma_A\sigma_B}, \qquad w_B = 1 - w_A$$
+
+BBCA (A) and ADRO (B):
+
+- top: 0,420² − 0,21 × 0,268 × 0,420 = 0,1764 − 0,0236 = **0,1528**
+- bottom: 0,268² + 0,420² − 2 × 0,21 × 0,268 × 0,420 = 0,0718 + 0,1764 − 0,0473 = **0,2009**
+- w_BBCA = 0,1528 / 0,2009 = **76%**, ADRO 24%
+
+The bumpier the *other* stock (σ_B² on top), the more money goes to this one. For many stocks the
+same idea is w ∝ Σ⁻¹·1 (the inverse of the covariance matrix times a column of ones, rescaled to
+add up to 1).
+
+**The trap: negative weights.** The formula doesn't know you can't short-sell. Near-twins A 20%,
+B 30%, ρ 0,9:
+
+- top: 0,09 − 0,9 × 0,2 × 0,3 = 0,036; bottom: 0,04 + 0,09 − 0,108 = 0,022
+- w_A = 0,036 / 0,022 = **164%**, w_B = **−64%**: borrow and sell Rp6,4 juta of B, put Rp16,4 juta
+  into A
+
+It happens with real data too: with 10 IDX80 stocks (BBCA BBRI BMRI BBNI TLKM ASII ADRO UNVR ICBP
+PTBA) the formula gives **BMRI −0,2%**, because four banks are too alike.
+
+**The fix: an optimizer** (`scipy.optimize.minimize`, method SLSQP). It searches for the smallest
+wᵀΣw under two rules:
+
+1. every weight between 0% and 100% (no shorting)
+2. the weights add up to 100%
+
+The twins become **100% A / 0% B**; in the 10-stock case BMRI becomes **0%**.
+
+**Your 5 stocks** (5 years to 16 Dec 2026)
+
+| | BBCA | BBRI | TLKM | ASII | ADRO | Mix swings |
+|---|---|---|---|---|---|---|
+| Equal | 20% | 20% | 20% | 20% | 20% | 21,79% |
+| **Minimum-variance** | **30,5%** | **15,1%** | **17,6%** | **23,2%** | **13,6%** | **21,51%** |
+| Of Rp10 juta | Rp3,05 jt | Rp1,51 jt | Rp1,76 jt | Rp2,32 jt | Rp1,36 jt | |
+
+- **BBCA most:** the calmest stock
+- **BBRI cut hard:** it moves with BBCA (0,60), so both = the "bank" bet twice
+- **ASII fairly high:** fairly calm and loosely tied to the others (0,31–0,40)
+- **ADRO least:** it calms the mix, but it's so bumpy that a small dose is enough
+
+**A neat fact:** at the minimum, each stock's **risk share equals its money share** (BBCA: 30,5% of
+the money, 30,5% of the risk). At the lowest point, a little more of any stock changes the swing by
+the same amount; if one were "cheaper" in risk, the optimizer would add more of it.
+
+**The catch**
+
+1. **The gain is tiny:** 21,51% vs 21,79% for equal. On Rp10 juta that's a typical yearly swing of
+   Rp2,15 juta vs Rp2,18 juta, about **Rp28.000** (the flat bottom again).
+2. **It trusts the past too much.** The same 5 stocks, each half of the 5 years:
+
+   | | BBCA | BBRI | TLKM | ASII | ADRO |
+   |---|---|---|---|---|---|
+   | Dec 2021 – Jun 2024 | 33,2% | 11,6% | **26,2%** | 19,6% | **9,4%** |
+   | Jun 2024 – Dec 2026 | 27,6% | 17,0% | **13,3%** | 24,9% | **17,1%** |
+
+   TLKM halved and ADRO nearly doubled. Small changes in the past numbers swing the "best" answer a
+   lot. Quants call the optimizer an **error maximizer**: it leans hardest on the numbers most
+   likely to be noise. Shrinkage (Ledoit-Wolf, step 2c) is one fix.
+3. **It ignores returns.** It only cares about calm, not growth. Partly a strength: return
+   forecasts are the least reliable numbers in finance.
+
+Step 2c tests whether its calm holds up on **future** data it never saw, against plain equal.
+
+**Risk parity vs minimum-variance:** both use the swings *and* how the stocks move together. Risk
+parity aims for **fair** (every stock 20% of the risk); minimum-variance aims for **calm**, even if
+lopsided (BBCA 31%, ADRO 14%).
+
+**Code:** `min_variance()` in [src/quant/portfolio.py](../src/quant/portfolio.py).
+
+### 4. Efficient frontier
+
+**Answers:** for each level of swing, which split **earned the most in the past**? Methods 0–3
+only look at risk. This one adds **return**: Markowitz's full idea (1952). Minimum-variance was
+only its left tip.
+
+**Run it:** `uv run quant-portfolio BBCA BBRI TLKM ASII ADRO --frontier`. The usual report, plus
+two tables and a chart saved to `data/frontier.png` (git-ignored).
+
+**The return number:** each stock's average daily return × 241, the simple past average per year.
+
+```
+ADRO: average day +0,14%  →  0,14% × 241 ≈ 33,7% per year
+```
+
+It is **not a forecast** and **not compounded**: a simple average is higher than what you really
+grow by (volatility drag, see the BBCA case study). It's the number Markowitz's method uses.
+
+**How the curve is built:** the same optimizer as minimum-variance, with a third rule:
+
+1. every weight between 0% and 100% (no shorting)
+2. the weights add up to 100%
+3. **the split's past return = a target** (e.g. 15%)
+
+Lowest swing for target 8,4%, then a bit higher, … up to 33,7%: 15 targets, 15 points, joined
+into a curve.
+
+- **Left tip:** the minimum-variance split (lowest swing of all; its return is whatever it is)
+- **Top tip:** 100% in the stock with the best past return. Only it reaches that return
+- **On the curve:** you can't get more past return without more swing
+- **Below the curve:** some other split earned more for the same swing
+
+**Your 5 stocks** (23 Dec 2021 → 16 Dec 2026)
+
+| | BBCA | BBRI | TLKM | ASII | ADRO | Swings | Return/yr |
+|---|---|---|---|---|---|---|---|
+| Each alone: swing | 27% | 30% | 33% | 31% | 42% | | |
+| Each alone: return/yr | 2% | 4% | −2% | 12% | **34%** | | |
+| **Left tip** (= min-variance) | 31% | 15% | 18% | 23% | 14% | 21,5% | 8,4% |
+| | 21% | 13% | 9% | 30% | 28% | 22,6% | 13,8% |
+| | 12% | 10% | 0% | 36% | 42% | 25,5% | 19,2% |
+| | 1% | 7% | 0% | 40% | 52% | 28,2% | 22,8% |
+| | 0% | 0% | 0% | 26% | 74% | 33,9% | 28,3% |
+| **Top tip** | 0% | 0% | 0% | 0% | 100% | 42,1% | 33,7% |
+
+Going up the curve, the money flows into the two **past winners** (ADRO, ASII) and out of the
+past losers (BBCA, TLKM). The curve rises steeply at first (22,6% swing buys 13,8% return), then
+flattens: every extra % of return costs more swing.
+
+**Reading the chart** (`data/frontier.png`): swing on the x-axis, past return on the y-axis.
+
+- The 4 ways to split sit in a cluster at the **left tip** (≈ 21,5–21,8% swing)
+- Equal (10,1%) sits almost on the curve: hard to beat even here
+- BBCA, BBRI and TLKM **alone** are far below the curve: more swing and less return than a mix
+
+**The trap: past returns don't repeat.** The test: build the curve on the **first half** of the 5
+years, then hold its splits through the **second half**.
+
+| Past return/yr | BBCA | BBRI | TLKM | ASII | ADRO |
+|---|---|---|---|---|---|
+| Dec 2021 – Jun 2024 | **16%** | 12% | −5% | 3% | 35% |
+| Jun 2024 – Dec 2026 | **−12%** | −4% | 1% | **22%** | 33% |
+
+The winners changed: BBCA went from +16% to −12%; ASII from +3% to +22%.
+
+| Split (built on the first half) | BBCA | BBRI | TLKM | ASII | ADRO | Promised return | Got | Promised swing | Got |
+|---|---|---|---|---|---|---|---|---|---|
+| Minimum-variance | 33% | 12% | 26% | 20% | 9% | 9,1% | 3,4% | 15,1% | 26,8% |
+| **Middle of the curve** | **57%** | 8% | 0% | 0% | 34% | **22,0%** | **4,0%** | 19,5% | 28,9% |
+| Top of the curve | 0% | 0% | 0% | 0% | 100% | 34,9% | 32,5% | 38,8% | 45,1% |
+| Equal | 20% | 20% | 20% | 20% | 20% | 12,1% | 8,1% | 15,9% | 26,4% |
+
+On Rp10 juta:
+
+- **Middle of the curve:** promised ≈ Rp2,2 juta a year, got ≈ Rp400.000. It bet 57% on BBCA,
+  the first-half winner, just before BBCA fell
+- **Top of the curve:** worked, but only because ADRO happened to keep winning. That's **luck**,
+  not method: all your money in one coal stock, swinging 45%
+- **Equal:** promised less, missed by the least among the mixes (12,1% → 8,1%)
+- **Swing** rose for everyone (15–19% → 26–29%): the second half was a stormier market. But the
+  calm splits stayed the calm ones, while the return ranking flipped completely. And in the
+  second half, **equal (26,4%) swung less than minimum-variance (26,8%)**: the "calmest" split,
+  chosen on old data, wasn't the calmest any more
+
+**Why:** an average return from 2–3 years of data is mostly **noise**. A stock's daily swing
+(≈ 2–3%) is 20 times or more its average day (0,1% or less; BBCA: 1,72% vs 0,007%), so a few
+good or bad months change the average completely. Swings and correlations are far more stable. That's why methods
+0–3 ignore returns, and why professionals rarely use the raw curve: they shrink the return
+guesses toward something modest, cap the weights, or skip returns entirely.
+
+**The lesson for a CV:** knowing *how* to build the frontier is standard; knowing **why it fails
+out of sample** and testing it is what shows real understanding. Step 2c does that properly,
+month by month.
+
+**Code:** `yearly_returns()`, `lowest_swing()`, `frontier()`, `frontier_trap()`, `print_frontier()`,
+`draw_frontier()` in [src/quant/portfolio.py](../src/quant/portfolio.py).
+
+---
+
 ## Coming next
 
 Added here as each step is built (see [progress.md](progress.md)):
@@ -1225,5 +1615,5 @@ Added here as each step is built (see [progress.md](progress.md)):
   calm and storm periods (GARCH).
 - **Filtered historical simulation**: real past days rescaled to today's volatility (passed the
   backtest for 5 of 6 in the fat-tails note).
-- **Choosing the weights (Phase 2b)**: minimum-variance, risk parity, the efficient frontier,
+- **Testing the splits (Phase 2c)**: rebalancing month by month on data each split never saw,
   and shrinking a noisy covariance matrix (Ledoit-Wolf).
