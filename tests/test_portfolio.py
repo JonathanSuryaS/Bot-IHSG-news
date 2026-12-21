@@ -11,8 +11,9 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from quant.portfolio import (align, inverse_vol, make_split, parse, portfolio_vol,
-                             risk_contributions, risk_parity, to_lots, weighted_avg_vol)
+from quant.portfolio import (align, inverse_vol, make_split, min_variance, parse,
+                             portfolio_vol, risk_contributions, risk_parity, to_lots,
+                             weighted_avg_vol)
 
 
 def cov2(s1: float, s2: float, rho: float) -> np.ndarray:
@@ -146,15 +147,63 @@ def test_risk_parity_two_stocks():
     assert risk_parity(HAND) == pytest.approx(inverse_vol(HAND), abs=1e-4)
 
 
+REAL_VOLS = np.array([0.268, 0.296, 0.329, 0.306, 0.421])
+REAL_CORR = np.array([[1, .60, .41, .40, .21], [.60, 1, .38, .39, .23], [.41, .38, 1, .31, .17],
+                      [.40, .39, .31, 1, .21], [.21, .23, .17, .21, 1]])
+REAL = REAL_CORR * np.outer(REAL_VOLS, REAL_VOLS)
+
+
 # Test 13: always positive weights that add up to 1, and equal risk shares
 #   (a 5-stock matrix built from the real swings and correlations of BBCA BBRI TLKM ASII ADRO)
 def test_risk_parity_real_shape():
-    vols = np.array([0.268, 0.296, 0.329, 0.306, 0.421])
-    corr = np.array([[1, .60, .41, .40, .21], [.60, 1, .38, .39, .23], [.41, .38, 1, .31, .17],
-                     [.40, .39, .31, 1, .21], [.21, .23, .17, .21, 1]])
-    cov = corr * np.outer(vols, vols)
+    cov = REAL
     w = risk_parity(cov)
     assert w.sum() == pytest.approx(1) and (w > 0).all()
     share = risk_contributions(w, cov) / portfolio_vol(w, cov)
     assert share == pytest.approx(np.full(5, 0.2), abs=1e-4)
     assert w == pytest.approx([0.217, 0.198, 0.198, 0.210, 0.178], abs=0.002)
+
+
+# Test 14: two unrelated stocks swinging 20% and 40%
+#   w_A = (σ_B² − ρσ_Aσ_B) / (σ_A² + σ_B² − 2ρσ_Aσ_B) = 0,16 / (0,04 + 0,16) = 80%
+#   mix swings √(0,64 x 0,04 + 0,04 x 0,16) = 17,9%: calmer than A alone (20%)
+def test_min_variance_by_hand():
+    cov = cov2(0.20, 0.40, 0)
+    w = min_variance(cov)
+    assert w == pytest.approx([0.8, 0.2], abs=1e-4)
+    assert portfolio_vol(w, cov) == pytest.approx(0.1789, abs=1e-4)
+
+
+# Test 15: near-twins (ρ 0,9) swinging 20% and 30%
+#   the plain formula says 0,036 / 0,022 = 164% A and −64% B (short-selling B)
+#   with no shorting allowed, the calmest allowed split is all in A
+def test_min_variance_never_shorts():
+    cov = cov2(0.20, 0.30, 0.9)
+    plain = np.linalg.solve(cov, np.ones(2))
+    assert plain / plain.sum() == pytest.approx([1.636, -0.636], abs=0.001)
+
+    assert min_variance(cov) == pytest.approx([1, 0], abs=1e-4)
+    assert min_variance(cov / 241) == pytest.approx([1, 0], abs=1e-4)   # daily-sized numbers too
+
+
+# Test 16: on the real shape, no other split swings less, and at the minimum
+#   each stock's risk share equals its money share
+def test_min_variance_is_the_calmest():
+    w = min_variance(REAL)
+    assert w == pytest.approx([0.305, 0.151, 0.176, 0.232, 0.136], abs=0.003)
+    vol = portfolio_vol(w, REAL)
+    for other in (np.full(5, 0.2), inverse_vol(REAL), risk_parity(REAL)):
+        assert vol <= portfolio_vol(other, REAL)
+    assert risk_contributions(w, REAL) / vol == pytest.approx(w, abs=0.002)
+
+
+# Test 17: weights are never negative and add up to 1, even when the plain formula
+#   would short (two bank-like twins plus a loner)
+def test_min_variance_weights_are_valid():
+    corr = np.array([[1, .95, .2], [.95, 1, .2], [.2, .2, 1]])
+    cov = corr * np.outer([0.25, 0.30, 0.40], [0.25, 0.30, 0.40])
+    plain = np.linalg.solve(cov, np.ones(3))
+    assert (plain / plain.sum()).min() < 0                     # the formula wants to short one
+    w = min_variance(cov)
+    assert w.sum() == pytest.approx(1) and (w >= 0).all()
+    assert w[1] == pytest.approx(0, abs=1e-4)                  # the bumpier twin is dropped

@@ -1160,6 +1160,53 @@ B: 0,5 × 0,06  ÷ 0,2179 = 13,77%  → 13,77 ÷ 21,79 = 63% of the risk
 
 Same money in each (50/50), but B carries 63% of the risk.
 
+#### Worked example: BBCA in the equal split (5 stocks, Rp2 juta each)
+
+The report says BBCA carries **18%** of the 21,8% swing. Where it comes from:
+
+**Step 1: how BBCA moves with each stock** (covariance = correlation × σ_BBCA × σ_other,
+σ_BBCA = 0,2679)
+
+| BBCA with… | correlation | other's swing | covariance |
+|---|---|---|---|
+| BBCA (itself) | 1 | 0,2679 | 1 × 0,2679 × 0,2679 = **0,07179** |
+| BBRI | 0,596 | 0,2962 | 0,596 × 0,2679 × 0,2962 = **0,04729** |
+| TLKM | 0,414 | 0,3296 | 0,414 × 0,2679 × 0,3296 = **0,03652** |
+| ASII | 0,396 | 0,3064 | 0,396 × 0,2679 × 0,3064 = **0,03250** |
+| ADRO | 0,214 | 0,4206 | 0,214 × 0,2679 × 0,4206 = **0,02416** |
+
+**Step 2: how BBCA moves with the whole portfolio**, (Σw)_BBCA: weight each row by its money (20%)
+and add
+
+```
+0,2 × (0,07179 + 0,04729 + 0,03652 + 0,03250 + 0,02416) = 0,2 × 0,21226 = 0,04245
+```
+
+**Step 3: times BBCA's own weight:** 0,2 × 0,04245 = **0,00849**
+
+**Step 4: the same for all 5**
+
+| | weight | (Σw)_i | piece = w_i × (Σw)_i | risk share | of the Rp2,18 jt yearly swing |
+|---|---|---|---|---|---|
+| **BBCA** | 20% | 0,04245 | **0,00849** | **17,9%** | ≈ Rp390.000 |
+| BBRI | 20% | 0,04727 | 0,00945 | 19,9% | ≈ Rp434.000 |
+| TLKM | 20% | 0,04739 | 0,00948 | 20,0% | ≈ Rp435.000 |
+| ASII | 20% | 0,04412 | 0,00882 | 18,6% | ≈ Rp405.000 |
+| ADRO | 20% | 0,05626 | 0,01125 | **23,7%** | ≈ Rp516.000 |
+| **Total** | 100% | | **0,0475** = σ_p² | 100% | Rp2,18 juta |
+
+√0,0475 = 0,2179 = the 21,8% mix swing ✓. BBCA's share = 0,00849 ÷ 0,0475 = 17,9% → **18%**.
+(Same thing as the formula above: w × (Σw) ÷ σ_p ÷ σ_p = w × (Σw) ÷ σ_p².)
+
+**Why BBCA lowest, ADRO highest:** two things drive the share: the stock's **own swing**, and
+**how much it moves with the rest**. ADRO is a loner, but its own variance (0,4206² = **0,1769**) is
+more than double BBCA's (0,07179), and that one number dominates. BBCA is calm, and its only strong
+link is BBRI (0,60).
+
+**Link to minimum-variance:** in that split, Step 2 gives the **same number for every stock**
+(0,04631). No swap of money can lower the swing any more, which is why its risk shares equal its
+weights.
+
 ### From weights to real lots
 
 On IDX you buy in **lots of 100 shares**, so "20% in BBCA" has to be rounded.
@@ -1229,8 +1276,8 @@ Built one at a time (Phase 2b). `uv run quant-portfolio` compares them in the ta
 | 0 | Equal (1/N) | the same money in each | ✅ |
 | 1 | Inverse volatility | calmer stocks get more money | ✅ |
 | 2 | Risk parity | every stock causes the same risk, counting how they move together | ✅ |
-| 3 | Minimum-variance | the calmest mix possible | next |
-| 4 | Efficient frontier | the best past return for each risk level, and its trap | later |
+| 3 | Minimum-variance | the calmest mix possible | ✅ |
+| 4 | Efficient frontier | the best past return for each risk level, and its trap | next |
 
 ### 1. Inverse volatility
 
@@ -1365,6 +1412,104 @@ the next method.
 
 ---
 
+### 3. Minimum-variance
+
+**Answers:** of every possible way to split the money, which one swings the least?
+No fairness rule, only "as calm as possible". Variance is swing squared (σ²), so the smallest
+variance is the smallest swing. From Harry Markowitz (1952), the start of modern portfolio theory.
+
+**The surprise: a bumpy stock can make you calmer.** BBCA (26,8%) and ADRO (42,0%), correlation
+0,21:
+
+| BBCA / ADRO | Mix swings |
+|---|---|
+| 100 / 0 | 26,78% |
+| 80 / 20 | 24,64% |
+| **76,2 / 23,8** | **24,58%** ← the lowest |
+| 70 / 30 | 24,74% |
+| 50 / 50 | 27,24% |
+| 0 / 100 | 42,05% |
+
+Putting 24% into the bumpiest stock lowers the swing below BBCA alone, because ADRO mostly moves
+on its own and partly cancels BBCA out. The bottom is also **flat**: 70–80% BBCA all swing about
+24,6–24,7%.
+
+**Formula (2 stocks)**
+
+$$w_A = \frac{\sigma_B^2 - \rho\,\sigma_A\sigma_B}{\sigma_A^2 + \sigma_B^2 - 2\rho\,\sigma_A\sigma_B}, \qquad w_B = 1 - w_A$$
+
+BBCA (A) and ADRO (B):
+
+- top: 0,420² − 0,21 × 0,268 × 0,420 = 0,1764 − 0,0236 = **0,1528**
+- bottom: 0,268² + 0,420² − 2 × 0,21 × 0,268 × 0,420 = 0,0718 + 0,1764 − 0,0473 = **0,2009**
+- w_BBCA = 0,1528 / 0,2009 = **76%**, ADRO 24%
+
+The bumpier the *other* stock (σ_B² on top), the more money goes to this one. For many stocks the
+same idea is w ∝ Σ⁻¹·1 (the inverse of the covariance matrix times a column of ones, rescaled to
+add up to 1).
+
+**The trap: negative weights.** The formula doesn't know you can't short-sell. Near-twins A 20%,
+B 30%, ρ 0,9:
+
+- top: 0,09 − 0,9 × 0,2 × 0,3 = 0,036; bottom: 0,04 + 0,09 − 0,108 = 0,022
+- w_A = 0,036 / 0,022 = **164%**, w_B = **−64%**: borrow and sell Rp6,4 juta of B, put Rp16,4 juta
+  into A
+
+It happens with real data too: with 10 IDX80 stocks (BBCA BBRI BMRI BBNI TLKM ASII ADRO UNVR ICBP
+PTBA) the formula gives **BMRI −0,2%**, because four banks are too alike.
+
+**The fix: an optimizer** (`scipy.optimize.minimize`, method SLSQP). It searches for the smallest
+wᵀΣw under two rules:
+
+1. every weight between 0% and 100% (no shorting)
+2. the weights add up to 100%
+
+The twins become **100% A / 0% B**; in the 10-stock case BMRI becomes **0%**.
+
+**Your 5 stocks** (5 years to 16 Dec 2026)
+
+| | BBCA | BBRI | TLKM | ASII | ADRO | Mix swings |
+|---|---|---|---|---|---|---|
+| Equal | 20% | 20% | 20% | 20% | 20% | 21,79% |
+| **Minimum-variance** | **30,5%** | **15,1%** | **17,6%** | **23,2%** | **13,6%** | **21,51%** |
+| Of Rp10 juta | Rp3,05 jt | Rp1,51 jt | Rp1,76 jt | Rp2,32 jt | Rp1,36 jt | |
+
+- **BBCA most:** the calmest stock
+- **BBRI cut hard:** it moves with BBCA (0,60), so both = the "bank" bet twice
+- **ASII fairly high:** fairly calm and loosely tied to the others (0,31–0,40)
+- **ADRO least:** it calms the mix, but it's so bumpy that a small dose is enough
+
+**A neat fact:** at the minimum, each stock's **risk share equals its money share** (BBCA: 30,5% of
+the money, 30,5% of the risk). At the lowest point, a little more of any stock changes the swing by
+the same amount; if one were "cheaper" in risk, the optimizer would add more of it.
+
+**The catch**
+
+1. **The gain is tiny:** 21,51% vs 21,79% for equal. On Rp10 juta that's a typical yearly swing of
+   Rp2,15 juta vs Rp2,18 juta, about **Rp28.000** (the flat bottom again).
+2. **It trusts the past too much.** The same 5 stocks, each half of the 5 years:
+
+   | | BBCA | BBRI | TLKM | ASII | ADRO |
+   |---|---|---|---|---|---|
+   | Dec 2021 – Jun 2024 | 33,2% | 11,6% | **26,2%** | 19,6% | **9,4%** |
+   | Jun 2024 – Dec 2026 | 27,6% | 17,0% | **13,3%** | 24,9% | **17,1%** |
+
+   TLKM halved and ADRO nearly doubled. Small changes in the past numbers swing the "best" answer a
+   lot. Quants call the optimizer an **error maximizer**: it leans hardest on the numbers most
+   likely to be noise. Shrinkage (Ledoit-Wolf, step 2c) is one fix.
+3. **It ignores returns.** It only cares about calm, not growth. Partly a strength: return
+   forecasts are the least reliable numbers in finance.
+
+Step 2c tests whether its calm holds up on **future** data it never saw, against plain equal.
+
+**Risk parity vs minimum-variance:** both use the swings *and* how the stocks move together. Risk
+parity aims for **fair** (every stock 20% of the risk); minimum-variance aims for **calm**, even if
+lopsided (BBCA 31%, ADRO 14%).
+
+**Code:** `min_variance()` in [src/quant/portfolio.py](../src/quant/portfolio.py).
+
+---
+
 ## Coming next
 
 Added here as each step is built (see [progress.md](progress.md)):
@@ -1373,5 +1518,5 @@ Added here as each step is built (see [progress.md](progress.md)):
   calm and storm periods (GARCH).
 - **Filtered historical simulation**: real past days rescaled to today's volatility (passed the
   backtest for 5 of 6 in the fat-tails note).
-- **Choosing the weights (Phase 2b)**: minimum-variance, risk parity, the efficient frontier,
-  and shrinking a noisy covariance matrix (Ledoit-Wolf).
+- **Choosing the weights (Phase 2b/2c)**: the efficient frontier, and shrinking a noisy
+  covariance matrix (Ledoit-Wolf).

@@ -111,6 +111,29 @@ def risk_parity(cov, tol: float = 1e-4, max_rounds: int = 1000) -> np.ndarray:
     return w
 
 
+def min_variance(cov) -> np.ndarray:
+    """The split that swings the least, with no short-selling.
+    The plain formula (w ∝ Σ⁻¹·1) can give NEGATIVE weights when two stocks are
+    near-twins, so an optimizer searches instead, under two rules:
+        every weight between 0 and 1;  all weights add up to 1."""
+    from scipy.optimize import minimize
+
+    s = np.asarray(cov, float)
+    n = len(s)
+    scale = 1 / np.diag(s).mean()          # daily-sized numbers make the optimizer stop too early
+    found = minimize(
+        lambda w: w @ s @ w * scale,
+        np.full(n, 1 / n),
+        jac=lambda w: 2 * s @ w * scale,
+        method="SLSQP",
+        bounds=[(0, 1)] * n,
+        constraints=[{"type": "eq", "fun": lambda w: w.sum() - 1}],
+        options={"ftol": 1e-12, "maxiter": 500},
+    )
+    w = np.clip(found.x, 0, None)          # wipe tiny -0.0000001 leftovers
+    return w / w.sum()
+
+
 @dataclass
 class Split:
     name: str
@@ -264,6 +287,7 @@ def ways_to_split(w, custom: bool, cov) -> list[Split]:
     rows.append(make_split("equal", np.full(n, 1 / n), cov))
     rows.append(make_split("inverse volatility", inverse_vol(cov), cov))
     rows.append(make_split("risk parity", risk_parity(cov), cov))
+    rows.append(make_split("minimum-variance", min_variance(cov), cov))
     return rows
 
 
@@ -384,6 +408,7 @@ SPLIT_NOTES = {
     "equal": "the same money in each",
     "inverse volatility": "calmer stocks get more: weight = (1 ÷ swing) ÷ total",
     "risk parity": "every stock causes the same share of the risk (counts how they move together)",
+    "minimum-variance": "the split that swings the least (no short-selling); weights jump around with the data",
 }
 
 
