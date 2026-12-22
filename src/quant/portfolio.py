@@ -3,6 +3,7 @@
     uv run quant-portfolio                          # your watchlist, equal split, last 5 years
     uv run quant-portfolio BBCA BBRI TLKM ASII ADRO
     uv run quant-portfolio BBCA ADRO --weights 70,30 --years 10
+    uv run quant-portfolio bank                     # a list saved with quant-list
     uv run quant-portfolio BBCA BBRI TLKM ASII ADRO --frontier   # + the curve, saved as data/frontier.png
 
 So far (2a): portfolio volatility from the covariance matrix, how much
@@ -385,8 +386,9 @@ def ways_to_split(w, custom: bool, cov) -> list[Split]:
 
 # ---------- command ----------
 
-USAGE = ("usage: uv run quant-portfolio [CODES...] [--weights 40,30,30] [--years N] [--frontier]\n"
-         "  no codes = your watchlist; no weights = an equal split;\n"
+USAGE = ("usage: uv run quant-portfolio [CODES... or LIST] [--weights 40,30,30] [--years N] [--frontier]\n"
+         "  no codes = your watchlist; one word = a list saved with quant-list;\n"
+         "  no weights = an equal split;\n"
          "  --frontier adds the efficient frontier and saves the chart to data/frontier.png")
 
 
@@ -415,21 +417,37 @@ def parse(args: list[str]) -> tuple[list[str], list[float] | None, int, bool]:
             codes.append(a.upper().removesuffix(".JK"))
             i += 1
     if weights is not None:
-        if len(weights) != len(codes):
-            raise ValueError(f"{len(weights)} weights for {len(codes)} codes: give one per code")
+        if len(codes) != 1:       # one word is a list: checked once we know what's in it
+            check_count(weights, codes)
         if any(x < 0 for x in weights) or abs(sum(weights) - 100) > 0.5:
             raise ValueError("weights are percentages that add up to 100, e.g. 40,30,30")
     return codes, weights, years, show_frontier
 
 
+def check_count(weights: list[float] | None, codes: list[str]) -> None:
+    if weights is not None and len(weights) != len(codes):
+        raise ValueError(f"{len(weights)} weights for {len(codes)} stocks: give one per stock"
+                         + (f" ({' '.join(codes)})" if codes else ""))
+
+
 def main(argv: list[str] | None = None) -> int:
+    from quant import lists
+
     args = sys.argv[1:] if argv is None else argv
     try:
         codes, weights, years, show_frontier = parse(args)
     except ValueError as e:
         print(f"{e}\n{USAGE}", file=sys.stderr)
         return 2
-    codes = codes or watchlist_codes()
+    try:
+        codes = lists.resolve(codes) if codes else watchlist_codes()
+        check_count(weights, codes)
+    except Exception as e:
+        why = lists.explain(e) or (str(e) if isinstance(e, ValueError) else None)
+        if why is None:
+            raise
+        print(why, file=sys.stderr)
+        return 1
     try:
         r = analyze(codes, weights, years)
     except UnknownCode as e:

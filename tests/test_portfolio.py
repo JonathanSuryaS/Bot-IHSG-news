@@ -94,6 +94,21 @@ def test_parse():
             parse(bad)
 
 
+# Test 7b: one word is a saved list; its weights are counted once we know what's in it
+def test_command_with_a_list(monkeypatch, capsys):
+    import quant.portfolio as qp
+    from quant import lists
+
+    seen = []
+    monkeypatch.setattr(lists, "resolve", lambda words: ["BBCA", "BBRI", "ASII"] if words == ["BANK"] else words)
+    monkeypatch.setattr(qp, "analyze", lambda codes, weights, years: seen.append((codes, weights)))
+    monkeypatch.setattr(qp, "print_report", lambda r: None)
+    assert qp.main(["bank", "--weights", "50,30,20"]) == 0
+    assert seen == [(["BBCA", "BBRI", "ASII"], [50.0, 30.0, 20.0])]
+    assert qp.main(["bank", "--weights", "50,50"]) == 1
+    assert "2 weights for 3 stocks" in capsys.readouterr().err
+
+
 # ---------- 2b: ways to split ----------
 
 # Test 8: inverse volatility by hand: swings 20% and 40%

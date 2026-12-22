@@ -1,6 +1,8 @@
 """Testing the ways to split on data they never saw (Phase 2c, docs/plan.md).
 
     uv run quant-rebalance
+    uv run quant-rebalance BBCA BBRI TLKM ASII ADRO   # only these stocks
+    uv run quant-rebalance bank                       # a list saved with quant-list
     uv run quant-rebalance --without IMPC,RMKE,HRTA   # was it the method, or a few lucky stocks?
 
 A walk-forward backtest: at the close of the last trading day of each month,
@@ -279,37 +281,80 @@ def by_year(r: Run) -> pd.Series:
 
 # ---------- command ----------
 
+USAGE = ("usage: uv run quant-rebalance [CODES... or LIST] [--without IMPC,RMKE]\n"
+         "  no codes = every stock in the database; one word = a list saved with quant-list")
+
+
+def parse(args: list[str]) -> tuple[list[str], list[str]]:
+    """-> (the words before the options: codes or one list name, codes to leave out)"""
+    from quant.lists import clean_codes
+
+    words, leave_out, i = [], [], 0
+    while i < len(args):
+        if args[i] == "--without":
+            leave_out = clean_codes(args[i + 1: i + 2])
+            if not leave_out or args[i + 1].startswith("-"):
+                raise ValueError("--without needs stock codes, e.g. IMPC,RMKE")
+            i += 2
+        elif args[i].startswith("-"):
+            raise ValueError(f"unknown option {args[i]}")
+        else:
+            words.append(args[i])
+            i += 1
+    return words, leave_out
+
+
 def main(argv: list[str] | None = None) -> int:
+    from quant import DATA_DIR, lists
+
     args = sys.argv[1:] if argv is None else argv
-    leave_out: list[str] = []
-    if len(args) == 2 and args[0] == "--without":
-        leave_out = [c.strip().upper() for c in args[1].split(",") if c.strip()]
-    elif args:
-        print("usage: uv run quant-rebalance [--without IMPC,RMKE]", file=sys.stderr)
+    try:
+        words, leave_out = parse(args)
+    except ValueError as e:
+        print(f"{e}\n{USAGE}", file=sys.stderr)
         return 2
+    try:
+        chosen = lists.resolve(words) if words else []
+    except Exception as e:
+        if (why := lists.explain(e)) is None:
+            raise
+        print(why, file=sys.stderr)
+        return 1
     prices, index = load_all()
-    unknown = [c for c in leave_out if c not in prices.columns]
+    unknown = [c for c in chosen + leave_out if c not in prices.columns]
     if unknown:
         print(f"not in the database: {', '.join(unknown)}", file=sys.stderr)
         return 1
-    prices = prices.drop(columns=leave_out)
+    if chosen:
+        prices = prices[chosen]
+    prices = prices.drop(columns=leave_out, errors="ignore")
+    if prices.shape[1] < 2:
+        print("need at least 2 stocks to split the money", file=sys.stderr)
+        return 1
+    if chosen:
+        print(f"ONLY: {', '.join(prices.columns)}")
     if leave_out:
         print(f"LEFT OUT: {', '.join(leave_out)}")
-    splits = [run(prices, rule, name, buy_fee=BUY_FEE, sell_fee=SELL_FEE)
-              for name, rule in METHODS.items()]
+    try:
+        splits = [run(prices, rule, name, buy_fee=BUY_FEE, sell_fee=SELL_FEE)
+                  for name, rule in METHODS.items()]
+    except ValueError as e:        # e.g. two stocks that listed a few months ago
+        print(e, file=sys.stderr)
+        return 1
     days = splits[0].value.index
     bench = hold_index(index, days[0])
     bench.value = bench.value.reindex(days).ffill()
     rates = load_bi_rate()
-    print_results([bench, *splits], risk_free_daily(days, rates), rates.index[0])
-    from quant import DATA_DIR
-    path = DATA_DIR / ("rebalance-without.png" if leave_out else CHART)
+    print_results([bench, *splits], risk_free_daily(days, rates), rates.index[0], bool(chosen))
+    path = DATA_DIR / ("rebalance-chosen.png" if chosen else
+                       "rebalance-without.png" if leave_out else CHART)
     draw([bench, *splits], path)
     print(f"\nChart saved: {path}")
     return 0
 
 
-def print_results(runs: list[Run], rf: pd.Series, rf_from: pd.Timestamp) -> None:
+def print_results(runs: list[Run], rf: pd.Series, rf_from: pd.Timestamp,
+                  chosen: bool = False) -> None:
     first = runs[-1]
     v = first.value
     held = [len(c.weights) for c in first.choices]
@@ -345,8 +390,12 @@ def print_results(runs: list[Run], rf: pd.Series, rf_from: pd.Timestamp) -> None
     for y, row in years.iterrows():
         best = row.drop(BENCHMARK).idxmax()
         print(f"  {y:<11}" + "".join(f"{pct(x, 1, True):>10}" for x in row) + f"   {best}")
-    print("\n  ⚠ survivorship bias: only today's IDX80 + 8 former members are in the database.")
-    print("    Stocks that crashed out earlier are missing, so these results look better than reality.")
+    if chosen:
+        print("\n  ⚠ hindsight: you picked these stocks today, already knowing how they turned out.")
+        print("    Nobody could have known that at the start, so don't read this as what you'd have earned.")
+    else:
+        print("\n  ⚠ survivorship bias: only today's IDX80 + 8 former members are in the database.")
+        print("    Stocks that crashed out earlier are missing, so these results look better than reality.")
     print("  ⚠ dividends: the splits include them (adjusted prices), IHSG doesn't. Also favours the splits.")
 
 
@@ -362,8 +411,11 @@ def draw(runs: list[Run], path) -> None:
         ax.plot(r.value.index, r.value / 1e6, label=r.name, linewidth=1.6,
                 color=colors.get(r.name))
     ax.axhline(INVEST / 1e6, color="#9ca3af", linewidth=0.8, linestyle="--")
+    first, last = runs[-1].value.index[[0, -1]]
+    ax.set_xlim(first, last)       # end at the last price: no empty space up to a year that isn't there
     ax.set_ylabel("Rp juta")
-    ax.set_title("Rp10 juta, rebalanced monthly, out of sample, after fees", loc="left", fontsize=11)
+    ax.set_title(f"Rp10 juta, rebalanced monthly, after fees · {day(first)} → {day(last)}",
+                 loc="left", fontsize=11)
     ax.grid(alpha=0.2)
     ax.legend(frameon=False, fontsize=9)
     fig.text(0.01, 0.01, "Past results, survivorship bias not removed. Not investment advice.",

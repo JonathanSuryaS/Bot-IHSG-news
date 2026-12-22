@@ -1,5 +1,7 @@
 """Tests for the walk-forward backtest (Phase 2c). Made-up prices, no database."""
 
+from contextlib import nullcontext
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -195,4 +197,35 @@ def test_command_without(monkeypatch, capsys, tmp_path):
     assert "LEFT OUT: D" in out and "3 at the start → 3 at the end" in out
     assert "minimum-variance" in out and (tmp_path / "rebalance-without.png").exists()
     assert rb.main(["--without", "NOPE"]) == 1
-    assert rb.main(["oops"]) == 2
+    for bad in (["--without"], ["--oops"], ["A", "--without", ","]):
+        assert rb.main(bad) == 2
+
+
+# Test 16: the command with your own stocks, or one word for a saved list
+def test_command_own_stocks(monkeypatch, capsys, tmp_path):
+    prices = wiggly()
+    monkeypatch.setattr(rb, "load_all", lambda: (prices, prices["A"].rename("IHSG")))
+    monkeypatch.setattr("quant.DATA_DIR", tmp_path)
+    monkeypatch.setattr("quant.lists.read", lambda conn, name: {"mine": ["B", "D", "A"]}[name])
+    monkeypatch.setattr("quant.db.connect", lambda: nullcontext())
+    assert rb.main(["b", "C"]) == 0
+    out = capsys.readouterr().out
+    assert "ONLY: B, C\n" in out and "2 at the start → 2 at the end" in out
+    assert "hindsight" in out and "survivorship" not in out
+    assert (tmp_path / "rebalance-chosen.png").exists()
+    assert rb.main(["mine", "--without", "D"]) == 0
+    assert "ONLY: B, A\nLEFT OUT: D" in capsys.readouterr().out
+    assert rb.main(["A", "NOPE"]) == 1 and "NOPE" in capsys.readouterr().err
+    assert rb.main(["A", "B", "--without", "B"]) == 1
+
+
+# Test 17: the chart starts at the first day and ends at the last price
+def test_chart_ends_at_the_last_price(monkeypatch, tmp_path):
+    import matplotlib.dates as md
+    import matplotlib.pyplot as plt
+
+    seen = []
+    monkeypatch.setattr(plt, "close", lambda fig: seen.append(fig.axes[0].get_xlim()))
+    r = run(wiggly())
+    rb.draw([r], tmp_path / "c.png")
+    assert seen == [tuple(md.date2num(r.value.index[[0, -1]]))]

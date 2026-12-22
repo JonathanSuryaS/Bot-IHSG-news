@@ -1629,6 +1629,18 @@ them (marking your own exam). Step 2c tests them **out of sample**. Built one pi
 **Run it:** `uv run quant-rebalance`. A table, a year-by-year table, and a chart of Rp10 juta over
 time saved to `data/rebalance.png` (git-ignored).
 
+**With your own stocks:** type the codes, or save them once as a list and use its name:
+
+```bash
+uv run quant-rebalance BBCA BBRI TLKM ASII ADRO
+uv run quant-list create bank BBCA BBRI ASII
+uv run quant-rebalance bank
+```
+
+One word is always a list name; two or more words are stock codes. The chart goes to
+`data/rebalance-chosen.png`. Careful with the result: you pick the stocks today, already knowing how
+they turned out ("hindsight").
+
 **Easier first:** [case-study-splits.md](case-study-splits.md) follows Rp10 juta through all four methods
 with only 5 stocks, starting from small examples.
 

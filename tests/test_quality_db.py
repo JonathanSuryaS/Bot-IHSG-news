@@ -78,7 +78,7 @@ def flagged(conn, flag: str) -> set[tuple[str, date]]:
 # Test 1: the migrations build an empty database, and a second run does nothing
 def test_migrations_apply_once(conn):
     versions = {v for (v,) in conn.execute("SELECT version FROM schema_migrations")}
-    assert versions == {"001_initial", "002_price_flags"}
+    assert versions == {"001_initial", "002_price_flags", "003_stock_lists"}
     assert db.migrate(conn) == []
 
 
