@@ -12,7 +12,7 @@
 /risiko BBCA — risiko 5 tahun: naik-turun, penurunan terdalam, hari buruk, Sharpe
 /risiko BBCA 10 — risiko 10 tahun
 (IHSG + saham IDX80, dari database harga)
-/portfolio — watchlist sebagai satu portofolio: gejolak gabungan, penyumbang risiko
+/portfolio — watchlist sebagai satu portofolio: gejolak gabungan, penyumbang risiko, 4 cara membagi dana
 /portfolio BBCA BBRI ADRO — cek kelompok saham lain (2–10 saham IDX80)
 
 🏦 Fundamental & valuasi
