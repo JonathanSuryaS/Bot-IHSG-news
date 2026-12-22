@@ -1,6 +1,7 @@
 """Testing the ways to split on data they never saw (Phase 2c, docs/plan.md).
 
     uv run quant-rebalance
+    uv run quant-rebalance --without IMPC,RMKE,HRTA   # was it the method, or a few lucky stocks?
 
 A walk-forward backtest: at the close of the last trading day of each month,
 choose the weights using ONLY the year of data before that moment, hold them
@@ -8,12 +9,16 @@ for a month (they drift as prices move), then choose again. Rp10 juta, from
 the first month with a full year of history to the last price in the database.
 
 Piece 1: the engine, with the equal split, next to IHSG as a yardstick.
+Piece 2: inverse volatility, risk parity and minimum-variance in the same race,
+with trading fees and the sales tax taken out at every rebalance.
 Formulas explained: docs/formulas.md, section "Testing the splits".
 
 Honesty rules:
 - No look-ahead: weights on day t only see returns up to and including day t.
 - A stock is used only once it has (almost) a full year of prices, so a new
   listing can't be bought before it existed.
+- A stock whose price is stuck (e.g. at the Rp50 floor) is left out: its swing
+  is near zero, so "calmer gets more" would pour money into a stock nobody trades.
 - Survivorship bias is NOT removed: the database only has today's IDX80 plus
   8 former members. Stocks that crashed out before 2026 are missing, so every
   result looks better than reality would have been.
@@ -31,12 +36,20 @@ from typing import Callable
 import numpy as np
 import pandas as pd
 
+from quant.portfolio import covariance, inverse_vol, min_variance, risk_parity
 from quant.risk import (BENCHMARK, INVEST, TRADING_DAYS, day, drawdown, load_bi_rate, num, pct,
                         risk_free_daily, rupiah, sharpe)
 
 LOOKBACK = 241        # one year of trading days, the window each choice may look at
 MIN_COVERAGE = 0.9    # a stock needs returns on at least 90% of those days to be used
+MIN_MOVING = 0.5      # and a price that changed on at least half of them (not stuck)
 CHART = "rebalance.png"
+
+# What trading costs, as a share of the amount traded. All-in retail online rates
+# (Stockbit, and Ajaib below Rp150 juta a day; checked 22 Dec 2026): broker fee,
+# exchange levy 0,043% and VAT. Selling adds the 0,1% final income tax.
+BUY_FEE = 0.0015
+SELL_FEE = 0.0025
 
 # A rule turns the lookback window (daily returns, one column per allowed stock)
 # into weights that add up to 1.
@@ -47,6 +60,23 @@ def equal(window: pd.DataFrame) -> pd.Series:
     """The same money in each allowed stock: 1 / N."""
     n = window.shape[1]
     return pd.Series(1 / n, index=window.columns)
+
+
+def by_covariance(method: Callable) -> Rule:
+    """Turn a method from quant.portfolio (covariance -> weights) into a Rule.
+    A missing day (about 1% of them) counts as "didn't move": dropping every day on
+    which ANY of 60+ stocks has a gap would throw away most of the year."""
+    def rule(window: pd.DataFrame) -> pd.Series:
+        return pd.Series(method(covariance(window.fillna(0))), index=window.columns)
+    return rule
+
+
+METHODS: dict[str, Rule] = {
+    "equal": equal,
+    "inverse volatility": by_covariance(inverse_vol),
+    "risk parity": by_covariance(risk_parity),
+    "minimum-variance": by_covariance(min_variance),
+}
 
 
 # ---------- data ----------
@@ -81,6 +111,16 @@ class Choice:
     date: pd.Timestamp
     weights: pd.Series             # target weights chosen at this close (allowed stocks only)
     before: pd.Series | None       # what you held just before trading, after a month of drift
+    fee: float = 0.0               # Rp paid to trade
+    fee_share: float = 0.0         # the same, as a share of the money before trading
+
+    @property
+    def turnover(self) -> float | None:
+        """Share of the money moved from one stock to another: half of all the
+        weight changes (every sale pays for a purchase). None for the first buy."""
+        if self.before is None:
+            return None
+        return float((self.weights.reindex(self.before.index).fillna(0) - self.before).abs().sum() / 2)
 
 
 @dataclass
@@ -96,15 +136,33 @@ class Run:
 
 def allowed(est: pd.DataFrame, prices: pd.DataFrame, i: int) -> list[str]:
     """Stocks that may be bought at the close of day i: a price that day, and
-    returns on at least MIN_COVERAGE of the LOOKBACK days ending that day."""
+    returns on at least MIN_COVERAGE of the LOOKBACK days ending that day, and a
+    price that moved on at least MIN_MOVING of them."""
     window = est.iloc[i - LOOKBACK + 1: i + 1]
     enough = window.notna().sum() >= MIN_COVERAGE * LOOKBACK
+    moving = (window.fillna(0) != 0).sum() >= MIN_MOVING * LOOKBACK
     priced = prices.iloc[i].notna()
-    return list(prices.columns[enough & priced])
+    return list(prices.columns[enough & moving & priced])
+
+
+def trade(held: np.ndarray, cash: float, w: np.ndarray, buy_fee: float,
+          sell_fee: float) -> tuple[np.ndarray, float]:
+    """Move to weights `w` -> (Rp in each stock afterwards, Rp paid in fees).
+    The fees come out of the same money, so what's left to split depends on the
+    fees and the fees on the split: repeat until it settles (a few rounds)."""
+    total = held.sum() + cash
+    fee = 0.0
+    for _ in range(50):
+        change = w * (total - fee) - held
+        new = buy_fee * change.clip(min=0).sum() + sell_fee * (-change).clip(min=0).sum()
+        if abs(new - fee) < 1e-6:
+            break
+        fee = new
+    return w * (total - fee), fee
 
 
 def run(prices: pd.DataFrame, rule: Rule = equal, name: str = "equal",
-        invest: float = INVEST) -> Run:
+        invest: float = INVEST, buy_fee: float = 0.0, sell_fee: float = 0.0) -> Run:
     """Walk forward through `prices` (one column per stock, NaN = no price).
 
     est  = one-day returns (NaN across gaps): what the rules may look at.
@@ -128,12 +186,17 @@ def run(prices: pd.DataFrame, rule: Rule = equal, name: str = "equal",
         if len(ok) < 2:
             continue
         w = rule(est.iloc[i - LOOKBACK + 1: i + 1][ok])
-        total = invest if held is None else held.sum()
-        before = None if held is None else pd.Series(held / total, index=codes)
+        target = w.reindex(codes).fillna(0).to_numpy()
         if held is None:
-            values.append((dates[i], total))
-        held = (w.reindex(codes).fillna(0) * total).to_numpy()
-        choices.append(Choice(dates[i], w, before))
+            before, total = None, invest
+            values.append((dates[i], invest))      # the first purchase's fee shows from the next day
+            held, fee = trade(np.zeros(len(codes)), invest, target, buy_fee, sell_fee)
+        else:
+            total = held.sum()
+            before = pd.Series(held / total, index=codes)
+            held, fee = trade(held, 0.0, target, buy_fee, sell_fee)
+            values[-1] = (dates[i], held.sum())
+        choices.append(Choice(dates[i], w, before, fee, fee / total))
     if not choices:
         raise ValueError("not enough history: need a year of prices for at least 2 stocks")
     value = pd.Series(dict(values), name=name)
@@ -158,6 +221,31 @@ class Summary:
     worst: float                   # deepest fall from a peak
     worst_peak: pd.Timestamp
     worst_bottom: pd.Timestamp
+
+
+@dataclass
+class Trading:
+    turnover: float                # share of the money moved in an average month
+    fees: float                    # Rp paid over the whole period
+    drag: float                    # growth per year lost to fees
+    stocks: float                  # stocks held in an average month (weight above 0,5%)
+    biggest: float                 # the largest share ever put into ONE stock ...
+    biggest_code: str              # ... and which one
+
+
+def trading(r: Run) -> Trading:
+    """What the rebalancing cost. Fees shrink every holding by the same share, so
+    the value without fees is simply the value / product of (1 - fee share)."""
+    kept = np.prod([1 - c.fee_share for c in r.choices])
+    years = (len(r.value) - 1) / TRADING_DAYS
+    growth = r.value.iloc[-1] / r.value.iloc[0]
+    top = max(r.choices, key=lambda c: c.weights.max()).weights
+    return Trading(
+        biggest=float(top.max()), biggest_code=str(top.idxmax()),
+        turnover=float(np.mean([c.turnover for c in r.choices if c.before is not None] or [0.0])),
+        fees=sum(c.fee for c in r.choices),
+        drag=float((growth / kept) ** (1 / years) - growth ** (1 / years)),
+        stocks=float(np.mean([(c.weights > 0.005).sum() for c in r.choices])))
 
 
 def per_year(value: pd.Series) -> float:
@@ -193,19 +281,30 @@ def by_year(r: Run) -> pd.Series:
 
 def main(argv: list[str] | None = None) -> int:
     args = sys.argv[1:] if argv is None else argv
-    if args:
-        print("usage: uv run quant-rebalance", file=sys.stderr)
+    leave_out: list[str] = []
+    if len(args) == 2 and args[0] == "--without":
+        leave_out = [c.strip().upper() for c in args[1].split(",") if c.strip()]
+    elif args:
+        print("usage: uv run quant-rebalance [--without IMPC,RMKE]", file=sys.stderr)
         return 2
     prices, index = load_all()
-    split = run(prices, equal, "equal")
-    bench = hold_index(index, split.value.index[0])
-    bench.value = bench.value.reindex(split.value.index).ffill()
+    unknown = [c for c in leave_out if c not in prices.columns]
+    if unknown:
+        print(f"not in the database: {', '.join(unknown)}", file=sys.stderr)
+        return 1
+    prices = prices.drop(columns=leave_out)
+    if leave_out:
+        print(f"LEFT OUT: {', '.join(leave_out)}")
+    splits = [run(prices, rule, name, buy_fee=BUY_FEE, sell_fee=SELL_FEE)
+              for name, rule in METHODS.items()]
+    days = splits[0].value.index
+    bench = hold_index(index, days[0])
+    bench.value = bench.value.reindex(days).ffill()
     rates = load_bi_rate()
-    rf = risk_free_daily(split.value.index, rates)
-    print_results([bench, split], rf, rates.index[0])
+    print_results([bench, *splits], risk_free_daily(days, rates), rates.index[0])
     from quant import DATA_DIR
-    path = DATA_DIR / CHART
-    draw([bench, split], path)
+    path = DATA_DIR / ("rebalance-without.png" if leave_out else CHART)
+    draw([bench, *splits], path)
     print(f"\nChart saved: {path}")
     return 0
 
@@ -217,7 +316,8 @@ def print_results(runs: list[Run], rf: pd.Series, rf_from: pd.Timestamp) -> None
     print(f"OUT OF SAMPLE  {day(v.index[0])} → {day(v.index[-1])} · {num((len(v) - 1) / TRADING_DAYS)} years"
           f" · rebalanced at each month's last close ({len(first.choices)} times)")
     print(f"  each choice sees only the year before it · a stock is used once it has a year of prices")
-    print(f"  stocks held: {held[0]} at the start → {held[-1]} at the end")
+    print(f"  stocks to choose from: {held[0]} at the start → {held[-1]} at the end")
+    print(f"  fees taken out: buy {pct(BUY_FEE, 2)}, sell {pct(SELL_FEE, 2)} (includes the 0,1% sales tax)")
 
     rows = [(r, summarize(r, rf)) for r in runs]
     print(f"\n  {'':<19}{'Rp10 juta →':>15}{'per year':>10}{'swings':>9}{'Sharpe':>8}   worst fall")
@@ -230,10 +330,20 @@ def print_results(runs: list[Run], rf: pd.Series, rf_from: pd.Timestamp) -> None
           " (BI rate history starts there)")
     print("  · IHSG is a yardstick, not something you can buy: 'what if Rp10 juta moved like the index?'")
 
+    print(f"\n  WHAT THE TRADING COST{'':<2}{'moved/month':>12}{'fees paid':>15}{'growth lost':>13}{'stocks held':>13}   biggest position")
+    for r in runs:
+        if r.choices:
+            c = trading(r)
+            print(f"  {r.name:<21}{pct(c.turnover):>14}{rupiah(c.fees):>15}{pct(c.drag, 2) + '/yr':>13}"
+                  f"{num(c.stocks, 0):>13}   {pct(c.biggest, 0)} in {c.biggest_code}")
+    print("  · moved/month = share of the money moved to other stocks in an average month")
+    print("  · biggest position = the most it ever put into one stock at a rebalance")
+
     years = pd.concat({r.name: by_year(r) for r in runs}, axis=1)
-    print(f"\n  BY YEAR  {'':<2}" + "".join(f"{r.name:>10}" for r in runs) + "   better")
+    short = {"inverse volatility": "inv. vol", "minimum-variance": "min-var", "risk parity": "risk par."}
+    print(f"\n  BY YEAR    " + "".join(f"{short.get(r.name, r.name):>10}" for r in runs) + "   best method")
     for y, row in years.iterrows():
-        best = row.idxmax()
+        best = row.drop(BENCHMARK).idxmax()
         print(f"  {y:<11}" + "".join(f"{pct(x, 1, True):>10}" for x in row) + f"   {best}")
     print("\n  ⚠ survivorship bias: only today's IDX80 + 8 former members are in the database.")
     print("    Stocks that crashed out earlier are missing, so these results look better than reality.")
@@ -245,14 +355,15 @@ def draw(runs: list[Run], path) -> None:
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
 
-    colors = {BENCHMARK: "#6b7280", "equal": "#16a34a"}
+    colors = {BENCHMARK: "#6b7280", "equal": "#16a34a", "inverse volatility": "#f59e0b",
+              "risk parity": "#9333ea", "minimum-variance": "#dc2626"}
     fig, ax = plt.subplots(figsize=(10, 5.5), dpi=130)
     for r in runs:
         ax.plot(r.value.index, r.value / 1e6, label=r.name, linewidth=1.6,
                 color=colors.get(r.name))
     ax.axhline(INVEST / 1e6, color="#9ca3af", linewidth=0.8, linestyle="--")
     ax.set_ylabel("Rp juta")
-    ax.set_title("Rp10 juta, rebalanced monthly, out of sample", loc="left", fontsize=11)
+    ax.set_title("Rp10 juta, rebalanced monthly, out of sample, after fees", loc="left", fontsize=11)
     ax.grid(alpha=0.2)
     ax.legend(frameon=False, fontsize=9)
     fig.text(0.01, 0.01, "Past results, survivorship bias not removed. Not investment advice.",

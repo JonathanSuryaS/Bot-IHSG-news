@@ -95,22 +95,29 @@ def inverse_vol(cov) -> np.ndarray:
     return calm / calm.sum()
 
 
-def risk_parity(cov, tol: float = 1e-4, max_rounds: int = 1000) -> np.ndarray:
+def risk_parity(cov, tol: float = 1e-6, max_rounds: int = 1000) -> np.ndarray:
     """Every stock causes the same share of the risk (1/N each), counting how
-    the stocks move together. No formula: fix and repeat.
-        start equal; each round: new w = w x sqrt(target share / share now),
-        rescale to add up to 1; stop when every share is within `tol` of 1/N."""
+    the stocks move together. No one-line formula: fix and repeat.
+        One stock at a time, with the others held still, set its amount x so that
+        x × (its covariance with the whole mix) = 1/N:
+            σ² x² + c x − 1/N = 0,  c = its covariance with the OTHER holdings
+        Take the positive answer, go round all the stocks until nothing changes,
+        then rescale to add up to 1.
+    The positive answer always exists, so weights never go negative, even for a
+    stock that moves against the rest. (The simpler loop w × √(target / share)
+    broke on those: a negative share has no square root.)"""
     s = np.asarray(cov, float)
+    s = s / np.diag(s).mean()              # same answer for daily or yearly numbers
     n = len(s)
-    target = 1 / n
-    w = np.full(n, target)
+    x = 1 / np.sqrt(np.diag(s) * n)
     for _ in range(max_rounds):
-        share = risk_contributions(w, s) / portfolio_vol(w, s)
-        if np.abs(share - target).max() < tol:
+        old = x.copy()
+        for i in range(n):
+            c = s[i] @ x - s[i, i] * x[i]
+            x[i] = (-c + math.sqrt(c * c + 4 * s[i, i] / n)) / (2 * s[i, i])
+        if np.abs(x / old - 1).max() < tol:
             break
-        w = w * np.sqrt(target / share)
-        w = w / w.sum()
-    return w
+    return x / x.sum()
 
 
 def lowest_swing(cov, mean_returns=None, target=None) -> np.ndarray:

@@ -4,7 +4,9 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from quant.rebalance import LOOKBACK, by_year, equal, month_ends, per_year, run
+import quant.rebalance as rb
+from quant.rebalance import (LOOKBACK, METHODS, Run, by_year, equal, month_ends, per_year, run,
+                             trade, trading)
 
 DAYS = pd.bdate_range("2020-01-01", periods=400)
 
@@ -12,6 +14,19 @@ DAYS = pd.bdate_range("2020-01-01", periods=400)
 def flat(codes=("A", "B"), days=DAYS) -> pd.DataFrame:
     """Every stock at Rp1.000 every day."""
     return pd.DataFrame(1000.0, index=days, columns=list(codes))
+
+
+@pytest.fixture
+def flat_ok(monkeypatch):
+    """Flat prices make the sums easy to do by hand; the stuck-price rule would reject them."""
+    monkeypatch.setattr(rb, "MIN_MOVING", 0)
+
+
+def wiggly(n=4, days=DAYS, seed=5) -> pd.DataFrame:
+    """Made-up prices that move every day, each stock bumpier than the one before."""
+    rng = np.random.default_rng(seed)
+    moves = rng.normal(0, 1, (len(days), n)) * np.linspace(0.01, 0.03, n)
+    return pd.DataFrame(1000 * np.exp(moves.cumsum(axis=0)), index=days, columns=list("ABCDEFGH")[:n])
 
 
 def first_choice_index(days=DAYS) -> int:
@@ -30,7 +45,7 @@ def test_month_ends():
 #   A Rp5 juta -> Rp5,5 juta, B stays Rp5 juta, total Rp10,5 juta
 #   weights drift to 5,5 / 10,5 = 52,4% and 5 / 10,5 = 47,6%
 #   at the next month-end it's split 50/50 again: Rp5,25 juta each
-def test_drift_and_rebalance_by_hand():
+def test_drift_and_rebalance_by_hand(flat_ok):
     prices = flat()
     i = first_choice_index()
     prices.iloc[i + 3:, 0] = 1100.0                   # A +10%, three days into the month
@@ -67,7 +82,7 @@ def test_no_look_ahead():
 
 
 # Test 4: a new listing is used only once it has (almost) a year of prices
-def test_new_listing_waits_a_year():
+def test_new_listing_waits_a_year(flat_ok):
     prices = flat(("A", "B", "C"))
     listed = 100
     prices.iloc[:listed, 2] = np.nan                 # C starts trading on day 100
@@ -83,7 +98,7 @@ def test_new_listing_waits_a_year():
 
 # Test 5: a suspension doesn't hide a loss. B stops trading for 5 days and
 #   comes back 20% lower: you lose Rp1 juta of your Rp5 juta in B.
-def test_suspension_loss_counts():
+def test_suspension_loss_counts(flat_ok):
     prices = flat()
     i = first_choice_index()
     prices.iloc[i + 2: i + 7, 1] = np.nan            # suspended
@@ -108,8 +123,76 @@ def test_per_year():
 # Test 8: a year that only holds the starting day is left out of BY YEAR
 def test_by_year_skips_a_one_day_year():
     idx = pd.DatetimeIndex(["2017-12-29", "2018-06-29", "2018-12-28", "2019-12-30"])
-    from quant.rebalance import Run
     r = Run("x", pd.Series([10.0, 11.0, 12.0, 9.0], index=idx), [])
     yearly = by_year(r)
     assert list(yearly.index) == [2018, 2019]
     assert yearly.to_list() == pytest.approx([0.2, -0.25])
+
+
+# ---------- piece 2: four methods and trading fees ----------
+
+# Test 9: fees by hand. A has Rp5,5 juta and B Rp5 juta, back to 50/50:
+#   sell about Rp250.000 of A x 0,25% = Rp625, buy about Rp250.000 of B x 0,15% = Rp375
+#   = Rp1.000. The fee itself leaves the pot, so each ends with (10,5 juta - fee) / 2.
+def test_fees_by_hand():
+    held, fee = trade(np.array([5_500_000.0, 5_000_000.0]), 0, np.array([0.5, 0.5]), 0.0015, 0.0025)
+    assert fee == pytest.approx(1000, abs=1)
+    assert held == pytest.approx([(10_500_000 - fee) / 2] * 2)
+    # nothing to change, nothing to pay
+    assert trade(np.array([5e6, 5e6]), 0, np.array([0.5, 0.5]), 0.0015, 0.0025)[1] == 0
+
+
+# Test 10: prices that never move: one purchase (about Rp10 juta x 0,15% = Rp15.000),
+#   then every rebalance is free because nothing drifted
+def test_only_the_first_purchase_costs(flat_ok):
+    r = run(flat(), buy_fee=0.0015, sell_fee=0.0025)
+    assert r.choices[0].fee == pytest.approx(15_000, rel=0.002)
+    assert sum(c.fee for c in r.choices[1:]) == pytest.approx(0, abs=0.01)
+    assert r.value.iloc[-1] == pytest.approx(10_000_000 - r.choices[0].fee)
+
+
+# Test 11: fees and turnover. Money with fees = money without fees x product of (1 - fee share)
+def test_fees_explain_the_whole_gap():
+    prices = wiggly()
+    free = run(prices, METHODS["minimum-variance"])
+    paid = run(prices, METHODS["minimum-variance"], buy_fee=0.0015, sell_fee=0.0025)
+    kept = np.prod([1 - c.fee_share for c in paid.choices])
+    assert paid.value.iloc[-1] == pytest.approx(free.value.iloc[-1] * kept)
+    assert trading(paid).drag > 0 and trading(free).drag == 0
+
+
+# Test 12: turnover by hand: 52,4% / 47,6% back to 50/50 moves 2,4% of the money
+def test_turnover(flat_ok):
+    prices = flat()
+    prices.iloc[first_choice_index() + 3:, 0] = 1100.0
+    assert run(prices).choices[1].turnover == pytest.approx(5.5 / 10.5 - 0.5)
+
+
+# Test 13: every method gives valid weights each month, and the calmer stock gets more
+def test_methods_give_valid_weights():
+    for name, rule in METHODS.items():
+        for c in run(wiggly(), rule, name).choices:
+            assert c.weights.sum() == pytest.approx(1) and (c.weights >= 0).all(), name
+            if name != "equal":
+                assert c.weights["A"] > c.weights["D"], name
+
+
+# Test 14: a stock stuck at one price is never bought, though its swing of 0 looks calm
+def test_stuck_price_is_left_out():
+    prices = wiggly()
+    prices["D"] = 50.0
+    for c in run(prices, METHODS["inverse volatility"]).choices:
+        assert "D" not in c.weights.index
+
+
+# Test 15: the command: --without leaves stocks out, bad input is refused
+def test_command_without(monkeypatch, capsys, tmp_path):
+    prices = wiggly()
+    monkeypatch.setattr(rb, "load_all", lambda: (prices, prices["A"].rename("IHSG")))
+    monkeypatch.setattr("quant.DATA_DIR", tmp_path)
+    assert rb.main(["--without", "d"]) == 0
+    out = capsys.readouterr().out
+    assert "LEFT OUT: D" in out and "3 at the start → 3 at the end" in out
+    assert "minimum-variance" in out and (tmp_path / "rebalance-without.png").exists()
+    assert rb.main(["--without", "NOPE"]) == 1
+    assert rb.main(["oops"]) == 2

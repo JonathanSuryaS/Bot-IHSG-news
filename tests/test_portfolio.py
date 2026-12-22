@@ -210,6 +210,17 @@ def test_min_variance_weights_are_valid():
     assert w[1] == pytest.approx(0, abs=1e-4)                  # the bumpier twin is dropped
 
 
+# Test 17b: a stock that moves AGAINST the rest starts with a negative risk share;
+#   the loop still ends with equal shares (it used to give NaN)
+def test_risk_parity_with_a_stock_that_moves_against_the_rest():
+    corr = np.array([[1, .8, .8, -.6], [.8, 1, .8, -.6], [.8, .8, 1, -.6], [-.6, -.6, -.6, 1]])
+    cov = 0.09 * corr
+    assert risk_contributions(np.full(4, 0.25), cov)[3] < 0
+    w = risk_parity(cov)
+    share = risk_contributions(w, cov) / portfolio_vol(w, cov)
+    assert share == pytest.approx(np.full(4, 0.25), abs=1e-3) and (w > 0).all()
+
+
 # ---------- 2b piece 4: efficient frontier ----------
 
 # past returns per year for the REAL shape: BBCA 2%, BBRI 4%, TLKM −2%, ASII 12%, ADRO 34%

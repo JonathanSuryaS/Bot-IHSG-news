@@ -1380,6 +1380,11 @@ until every share is within 0,01% of the target
 (The √ makes each step half as big as a full correction, so it settles smoothly instead of
 overshooting.)
 
+**With many stocks this loop can break,** which the 60+ stock test in 2c showed: a stock that moves
+*against* the rest has a negative risk share, and a negative number has no square root. The code now
+sets one stock at a time so its risk equals the target (a quadratic equation with one positive
+answer) and goes round until nothing changes. Same answer, always positive.
+
 **Real numbers: it settles in about 4 rounds** (BBCA BBRI TLKM ASII ADRO, target 20% each):
 
 | Round | BBCA | BBRI | TLKM | ASII | ADRO | ADRO's risk share |
@@ -1617,12 +1622,15 @@ them (marking your own exam). Step 2c tests them **out of sample**. Built one pi
 | # | Piece | Status |
 |---|---|---|
 | 1 | The engine: walk forward month by month, equal split vs IHSG | ✅ |
-| 2 | Inverse volatility, risk parity, minimum-variance, plus trading costs | next |
-| 3 | Ledoit-Wolf shrinkage (a fix for noisy covariance) | later |
+| 2 | Inverse volatility, risk parity, minimum-variance, plus trading costs | ✅ |
+| 3 | Ledoit-Wolf shrinkage (a fix for noisy covariance) | next |
 | 4 | Research note: why 1/N is hard to beat | later |
 
 **Run it:** `uv run quant-rebalance`. A table, a year-by-year table, and a chart of Rp10 juta over
 time saved to `data/rebalance.png` (git-ignored).
+
+**Easier first:** [case-study-splits.md](case-study-splits.md) follows Rp10 juta through all four methods
+with only 5 stocks, starting from small examples.
 
 ### Walk-forward: one month at a time
 
@@ -1676,6 +1684,8 @@ only the days from then.
 
 ### Result: equal vs IHSG (29 Dec 2017 → 16 Dec 2026)
 
+Piece 1's numbers, before fees and before the stuck-price rule below:
+
 | | Rp10 juta → | Per year | Swings | Sharpe | Worst fall |
 |---|---|---|---|---|---|
 | IHSG (yardstick, price only) | Rp7,99 juta | −2,5% | 17,8% | −0,41 | −46,3% (Jan → Nov 2026) |
@@ -1709,13 +1719,87 @@ Rp4.380 on 29 Dec 2017 counts as Rp3.499. IHSG leaves dividends out (6.355,65 st
 equal split collects them, the yardstick doesn't.
 
 **What still works:** the splits in piece 2 all use the **same** stocks, months and costs, so
-comparing them **with each other** is much fairer than comparing any of them with IHSG. The bias
-lifts them all.
+comparing them **with each other** is much fairer than comparing any of them with IHSG. Not perfectly
+fair, though: the results below show that the bias helps some methods more than others.
 
 **The proper fix** (not done yet): load the past IDX80 lists (IDX publishes them twice a year) into
 `index_constituents`, then allow only the stocks that were in IDX80 at each date.
 
-**Code:** `run()`, `allowed()`, `month_ends()`, `per_year()`, `by_year()` in
+### Trading fees: rebalancing isn't free
+
+| | Buy | Sell |
+|---|---|---|
+| Broker fee, exchange levy and VAT | 0,15% | 0,15% |
+| Final income tax (PPh), even when you sell at a loss | – | 0,10% |
+| **Total used here** | **0,15%** | **0,25%** |
+
+These are all-in retail online rates ([Stockbit](https://quasa.io/id/media/ajaib-atau-stockbit-biaya-hampir-sama-data-real-time-membedakan-tagihan),
+and [Ajaib](https://investasi.kontan.co.id/news/ajaib-tawarkan-fee-saham-transaksi-paling-murah) below
+Rp150 juta a day), checked 22 Dec 2026. Brokers differ. The
+[0,1% sales tax](https://ortax.org/jual-saham-saat-rugi-investor-tetap-dipungut-pph-final-0-1-persen)
+is the same everywhere; the [exchange levy](https://www.idx.co.id/investor/mekanisme-perdagangan/)
+is about 0,043% including VAT. Today's rates are used for all 9 years. Stamp duty (Rp10.000 on
+daily confirmations above Rp10 juta) and the gap between buy and sell prices are left out.
+
+**By hand** (the drift example, Rp5,5 juta and Rp5 juta back to 50/50):
+
+```
+sell Rp250.000 of A × 0,25% = Rp625
+buy  Rp250.000 of B × 0,15% = Rp375
+fee                         = Rp1.000
+```
+
+**Turnover** = the share of your money that moves to other stocks: Rp250.000 ÷ Rp10,5 juta = 2,4%.
+
+**Stuck prices.** A stock is also left out when its price changed on fewer than half of the past
+year's days. DEWA sat at one price for a whole year: its swing is 0, so "calmer gets more" would
+divide by zero and put everything into a stock hardly anyone trades.
+
+### Result: the four methods (29 Dec 2017 → 16 Dec 2026, after fees)
+
+| | Rp10 juta → | Per year | Swings | Sharpe | Worst fall |
+|---|---|---|---|---|---|
+| IHSG (yardstick, price only) | Rp7,99 juta | −2,5% | 17,8% | −0,41 | −46,3% |
+| Equal | Rp25,22 juta | +10,9% | 21,1% | 0,31 | −47,6% |
+| Inverse volatility | Rp23,77 juta | +10,1% | 19,3% | 0,30 | −44,3% |
+| Risk parity | Rp27,99 juta | +12,2% | 18,3% | 0,39 | −41,7% |
+| **Minimum-variance** | **Rp34,52 juta** | **+14,8%** | **14,8%** | **0,89** | **−33,7%** |
+
+| | Moved per month | Fees paid | Growth lost per year | Stocks held | Biggest position |
+|---|---|---|---|---|---|
+| Equal | 4,6% | Rp393.000 | 0,26% | 74 | 2% |
+| Inverse volatility | 5,0% | Rp386.000 | 0,28% | 73 | 9% in IMPC |
+| Risk parity | 6,1% | Rp503.000 | 0,35% | 73 | 11% in IMPC |
+| Minimum-variance | 15,3% | Rp1,20 juta | 0,86% | 22 | **87% in IMPC** |
+
+**Was it the method, or a few lucky stocks?** Minimum-variance once put 87% of the money into IMPC,
+because its price barely moved in 2020. IMPC later soared. The same race without the 3 stocks that
+earned minimum-variance the most (`uv run quant-rebalance --without IMPC,RMKE,HRTA`):
+
+| | Rp10 juta → | Per year | Swings | Worst fall |
+|---|---|---|---|---|
+| Equal | Rp23,45 juta | +10,0% | 21,3% | −48,6% |
+| Inverse volatility | Rp21,56 juta | +8,9% | 19,7% | −45,7% |
+| Risk parity | Rp23,96 juta | +10,2% | 18,8% | −43,4% |
+| Minimum-variance | Rp23,25 juta | +9,9% | **17,1%** | **−39,1%** |
+
+(Those 3 were picked knowing the result, so this is a stress test, not a fair second race.)
+
+**What we can say:**
+
+- **The calmer ride held up.** All three methods swung less than equal, on data they hadn't seen,
+  with and without the lucky stocks. Minimum-variance was the calmest both times.
+- **The higher return did not.** Without 3 stocks, minimum-variance's lead over equal is gone.
+- **Survivorship bias does not lift every method equally.** Minimum-variance bets big on a few
+  stocks, and here every stock it could pick is one that survived.
+- **Nobody would hold 87% in one stock.** That's the "error maximizer" problem again: one quiet
+  year looked like safety. Shrinkage (piece 3) targets it.
+
+**Every variant run:** equal without fees Rp25,76 juta; equal without fees and with stuck stocks
+allowed (piece 1) Rp26,29 juta; the four methods above; the four without IMPC, RMKE and HRTA.
+
+**Code:** `METHODS`, `trade()`, `trading()`, `run()`, `allowed()`, `month_ends()`, `per_year()`,
+`by_year()` in
 [src/quant/rebalance.py](../src/quant/rebalance.py).
 
 ---
