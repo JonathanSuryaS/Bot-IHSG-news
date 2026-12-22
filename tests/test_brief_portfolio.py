@@ -30,6 +30,8 @@ REPORT = qp.PortfolioReport(
     prices=np.array([5700.0, 2880.0, 2320.0]), price_date=T("2026-12-16"),
     lots=np.array([6, 11, 14]), cash=164_000, held_vol=0.240,
 )
+COV = CORR.to_numpy() * np.outer(REPORT.vols, REPORT.vols)
+REPORT = replace(REPORT, splits=qp.ways_to_split(REPORT.weights, False, COV))
 TODAY = date(2026, 12, 19)
 
 
@@ -52,6 +54,18 @@ def test_message_in_indonesian():
     assert msg.index("ADRO: 42%") < msg.index("BBRI: 31%") < msg.index("BBCA: 27%")
     # no money, no lots in Telegram
     assert "Rp" not in msg and "lot" not in msg
+
+
+# Test 1b: the 4 ways to split, side by side, labelled as a comparison and not advice
+def test_four_ways_to_split():
+    msg = portfolio.render(REPORT, TODAY)
+    assert "⚖️ 4 cara membagi dana (perbandingan, bukan saran)" in msg
+    names = ["Bobot sama: dana", "Volatilitas terbalik:", "Risiko seimbang:", "Varians minimum:"]
+    assert [msg.index(n) for n in names] == sorted(msg.index(n) for n in names)
+    assert "BBCA 33% · BBRI 33% · ADRO 33%\n   gejolak 24,4%" in msg
+    assert "BBCA 39% · BBRI 36% · ADRO 25%\n   gejolak 23,8%" in msg
+    assert "belum tentu paling tenang nanti" in msg
+    assert "4 cara" not in portfolio.render(replace(REPORT, splits=[]), TODAY)
 
 
 # Test 2: the diversification verdict

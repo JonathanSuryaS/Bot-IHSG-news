@@ -3,6 +3,7 @@
     uv run quant-portfolio                          # your watchlist, equal split, last 5 years
     uv run quant-portfolio BBCA BBRI TLKM ASII ADRO
     uv run quant-portfolio BBCA ADRO --weights 70,30 --years 10
+    uv run quant-portfolio bank                     # a list saved with quant-list
     uv run quant-portfolio BBCA BBRI TLKM ASII ADRO --frontier   # + the curve, saved as data/frontier.png
 
 So far (2a): portfolio volatility from the covariance matrix, how much
@@ -95,22 +96,29 @@ def inverse_vol(cov) -> np.ndarray:
     return calm / calm.sum()
 
 
-def risk_parity(cov, tol: float = 1e-4, max_rounds: int = 1000) -> np.ndarray:
+def risk_parity(cov, tol: float = 1e-6, max_rounds: int = 1000) -> np.ndarray:
     """Every stock causes the same share of the risk (1/N each), counting how
-    the stocks move together. No formula: fix and repeat.
-        start equal; each round: new w = w x sqrt(target share / share now),
-        rescale to add up to 1; stop when every share is within `tol` of 1/N."""
+    the stocks move together. No one-line formula: fix and repeat.
+        One stock at a time, with the others held still, set its amount x so that
+        x × (its covariance with the whole mix) = 1/N:
+            σ² x² + c x − 1/N = 0,  c = its covariance with the OTHER holdings
+        Take the positive answer, go round all the stocks until nothing changes,
+        then rescale to add up to 1.
+    The positive answer always exists, so weights never go negative, even for a
+    stock that moves against the rest. (The simpler loop w × √(target / share)
+    broke on those: a negative share has no square root.)"""
     s = np.asarray(cov, float)
+    s = s / np.diag(s).mean()              # same answer for daily or yearly numbers
     n = len(s)
-    target = 1 / n
-    w = np.full(n, target)
+    x = 1 / np.sqrt(np.diag(s) * n)
     for _ in range(max_rounds):
-        share = risk_contributions(w, s) / portfolio_vol(w, s)
-        if np.abs(share - target).max() < tol:
+        old = x.copy()
+        for i in range(n):
+            c = s[i] @ x - s[i, i] * x[i]
+            x[i] = (-c + math.sqrt(c * c + 4 * s[i, i] / n)) / (2 * s[i, i])
+        if np.abs(x / old - 1).max() < tol:
             break
-        w = w * np.sqrt(target / share)
-        w = w / w.sum()
-    return w
+    return x / x.sum()
 
 
 def lowest_swing(cov, mean_returns=None, target=None) -> np.ndarray:
@@ -378,8 +386,9 @@ def ways_to_split(w, custom: bool, cov) -> list[Split]:
 
 # ---------- command ----------
 
-USAGE = ("usage: uv run quant-portfolio [CODES...] [--weights 40,30,30] [--years N] [--frontier]\n"
-         "  no codes = your watchlist; no weights = an equal split;\n"
+USAGE = ("usage: uv run quant-portfolio [CODES... or LIST] [--weights 40,30,30] [--years N] [--frontier]\n"
+         "  no codes = your watchlist; one word = a list saved with quant-list;\n"
+         "  no weights = an equal split;\n"
          "  --frontier adds the efficient frontier and saves the chart to data/frontier.png")
 
 
@@ -408,21 +417,37 @@ def parse(args: list[str]) -> tuple[list[str], list[float] | None, int, bool]:
             codes.append(a.upper().removesuffix(".JK"))
             i += 1
     if weights is not None:
-        if len(weights) != len(codes):
-            raise ValueError(f"{len(weights)} weights for {len(codes)} codes: give one per code")
+        if len(codes) != 1:       # one word is a list: checked once we know what's in it
+            check_count(weights, codes)
         if any(x < 0 for x in weights) or abs(sum(weights) - 100) > 0.5:
             raise ValueError("weights are percentages that add up to 100, e.g. 40,30,30")
     return codes, weights, years, show_frontier
 
 
+def check_count(weights: list[float] | None, codes: list[str]) -> None:
+    if weights is not None and len(weights) != len(codes):
+        raise ValueError(f"{len(weights)} weights for {len(codes)} stocks: give one per stock"
+                         + (f" ({' '.join(codes)})" if codes else ""))
+
+
 def main(argv: list[str] | None = None) -> int:
+    from quant import lists
+
     args = sys.argv[1:] if argv is None else argv
     try:
         codes, weights, years, show_frontier = parse(args)
     except ValueError as e:
         print(f"{e}\n{USAGE}", file=sys.stderr)
         return 2
-    codes = codes or watchlist_codes()
+    try:
+        codes = lists.resolve(codes) if codes else watchlist_codes()
+        check_count(weights, codes)
+    except Exception as e:
+        why = lists.explain(e) or (str(e) if isinstance(e, ValueError) else None)
+        if why is None:
+            raise
+        print(why, file=sys.stderr)
+        return 1
     try:
         r = analyze(codes, weights, years)
     except UnknownCode as e:
@@ -523,7 +548,7 @@ FRONTIER_PNG = "frontier.png"
 
 
 def print_frontier(r: PortfolioReport, path=None) -> None:
-    from brief import DATA_DIR
+    from quant import DATA_DIR
 
     cov = covariance(r.returns).to_numpy()
     mu = yearly_returns(r.returns)

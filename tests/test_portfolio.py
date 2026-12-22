@@ -94,6 +94,21 @@ def test_parse():
             parse(bad)
 
 
+# Test 7b: one word is a saved list; its weights are counted once we know what's in it
+def test_command_with_a_list(monkeypatch, capsys):
+    import quant.portfolio as qp
+    from quant import lists
+
+    seen = []
+    monkeypatch.setattr(lists, "resolve", lambda words: ["BBCA", "BBRI", "ASII"] if words == ["BANK"] else words)
+    monkeypatch.setattr(qp, "analyze", lambda codes, weights, years: seen.append((codes, weights)))
+    monkeypatch.setattr(qp, "print_report", lambda r: None)
+    assert qp.main(["bank", "--weights", "50,30,20"]) == 0
+    assert seen == [(["BBCA", "BBRI", "ASII"], [50.0, 30.0, 20.0])]
+    assert qp.main(["bank", "--weights", "50,50"]) == 1
+    assert "2 weights for 3 stocks" in capsys.readouterr().err
+
+
 # ---------- 2b: ways to split ----------
 
 # Test 8: inverse volatility by hand: swings 20% and 40%
@@ -208,6 +223,17 @@ def test_min_variance_weights_are_valid():
     w = min_variance(cov)
     assert w.sum() == pytest.approx(1) and (w >= 0).all()
     assert w[1] == pytest.approx(0, abs=1e-4)                  # the bumpier twin is dropped
+
+
+# Test 17b: a stock that moves AGAINST the rest starts with a negative risk share;
+#   the loop still ends with equal shares (it used to give NaN)
+def test_risk_parity_with_a_stock_that_moves_against_the_rest():
+    corr = np.array([[1, .8, .8, -.6], [.8, 1, .8, -.6], [.8, .8, 1, -.6], [-.6, -.6, -.6, 1]])
+    cov = 0.09 * corr
+    assert risk_contributions(np.full(4, 0.25), cov)[3] < 0
+    w = risk_parity(cov)
+    share = risk_contributions(w, cov) / portfolio_vol(w, cov)
+    assert share == pytest.approx(np.full(4, 0.25), abs=1e-3) and (w > 0).all()
 
 
 # ---------- 2b piece 4: efficient frontier ----------

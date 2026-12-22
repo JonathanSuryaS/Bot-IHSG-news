@@ -3,9 +3,10 @@
     uv run brief-portfolio                  # your watchlist, equal split
     uv run brief-portfolio BBCA BBRI ADRO   # any 2 to 10 stocks
 
-Kept simple on purpose: no money, no weights, no lots (those are in the terminal
-command `quant-portfolio`). It answers one question: is this group really
-diversified, and which stock causes the most risk? Never "buy these weights".
+Kept simple on purpose: no money and no lots (those are in the terminal command
+`quant-portfolio`). It answers: is this group really diversified, which stock
+causes the most risk, and how do the 4 ways to split the money compare? The
+splits are shown side by side with no winner named. Never "buy these weights".
 
 The numbers come from quant.portfolio.analyze() (the same as `quant-portfolio`).
 Formulas explained: docs/formulas.md, section "Portfolios".
@@ -26,6 +27,14 @@ USAGE = ("Format: /portfolio  (watchlist kamu)  atau  /portfolio KODE KODE ... "
 MAX_CODES = 10
 YEARS = 5
 
+# the split's name in quant.portfolio -> (Indonesian name, the rule in a few words)
+SPLIT_NAMES = {
+    "equal": ("Bobot sama", "dana sama rata"),
+    "inverse volatility": ("Volatilitas terbalik", "saham lebih tenang dapat lebih banyak"),
+    "risk parity": ("Risiko seimbang", "tiap saham menyumbang risiko sama besar"),
+    "minimum-variance": ("Varians minimum", "gabungan paling tenang"),
+}
+
 
 def verdict(saved: float) -> str:
     """How much mixing cut the swing, in words."""
@@ -34,6 +43,22 @@ def verdict(saved: float) -> str:
     if saved >= 0.15:
         return "🙂 Cukup terdiversifikasi"
     return "⚠️ Kurang terdiversifikasi: saham-saham ini sering naik-turun bersama"
+
+
+def split_lines(r: PortfolioReport) -> list[str]:
+    """The 4 ways to split, side by side. One line of weights per method, not a
+    table: Telegram's font would break the columns, and 10 stocks don't fit."""
+    rows = [s for s in r.splits if s.name in SPLIT_NAMES]
+    if not rows:
+        return []
+    L = ["", f"⚖️ {len(rows)} cara membagi dana (perbandingan, bukan saran)"]
+    for s in rows:
+        name, rule = SPLIT_NAMES[s.name]
+        L += [f"{name}: {rule}",
+              "   " + " · ".join(f"{c} {pct(w, 0)}" for c, w in zip(r.codes, s.weights)),
+              f"   gejolak {pct(s.vol)}"]
+    L.append("Dihitung dari data lama: yang paling tenang dulu belum tentu paling tenang nanti")
+    return L
 
 
 def render(r: PortfolioReport, today: date | None = None, from_watchlist: bool = False) -> str:
@@ -57,7 +82,7 @@ def render(r: PortfolioReport, today: date | None = None, from_watchlist: bool =
           verdict(r.saved)]
 
     # who carries the risk, biggest first
-    L += ["", "🎯 Penyumbang risiko (porsi risiko vs porsi dana)"]
+    L += ["", "🎯 Penyumbang risiko kalau bobot sama (porsi risiko vs porsi dana)"]
     order = sorted(range(len(r.codes)), key=lambda i: -r.risk_share[i])
     for i in order:
         share, w = r.risk_share[i], r.weights[i]
@@ -74,6 +99,8 @@ def render(r: PortfolioReport, today: date | None = None, from_watchlist: bool =
           f"Paling searah: {hi[1]}–{hi[2]} {num(hi[0], 2)} → paling sedikit saling melindungi"]
     if len(pairs) > 1:
         L.append(f"Paling beda: {lo[1]}–{lo[2]} {num(lo[0], 2)} → paling banyak saling melindungi")
+
+    L += split_lines(r)
 
     L.append("")
     age = (today - r.end.date()).days

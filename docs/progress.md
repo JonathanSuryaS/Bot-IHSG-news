@@ -37,7 +37,8 @@ Last updated: 17 Dec 2026.
 | `prices` | 194.597 (16 Dec 2016 → 16 Dec 2026), raw Yahoo data, never edited | `quant-data update` |
 | `price_flags` | 6.732 bad days | `quant-data check` |
 | `prices_clean` (view) | 187.865 = prices minus flagged days. **Research reads this.** | automatic |
-| `schema_migrations` | 2 (`001_initial`, `002_price_flags`) | `quant-data init` |
+| `stock_lists`, `stock_list_items` | your own saved lists of stocks | `quant-list` |
+| `schema_migrations` | 3 (`001_initial`, `002_price_flags`, `003_stock_lists`) | `quant-data init` |
 
 26 of the 88 stocks report in USD (coal, minerals, energy, pulp and paper, petrochemicals). Their
 share price is still in Rupiah; only their financial reports are in USD.
@@ -51,7 +52,14 @@ uv run quant-data load-universe  # IDX80 list → securities + index_constituent
 uv run quant-data update         # re-download ~10 years of prices (all, ~3 min)
 uv run quant-data update BBRI    # ...or only some codes
 uv run quant-data check          # flag bad days (~30 s). Run after every update
-uv run pytest                    # 98 tests; database tests use TEST_DATABASE_URL (ihsg_test)
+
+uv run quant-list create bank BBCA BBRI ASII   # C: save a list of stocks
+uv run quant-list show                         # R: all lists (show bank = one list)
+uv run quant-list add bank TLKM                # U: put a stock in...
+uv run quant-list remove bank ASII             # U: ...or take one out
+uv run quant-list delete bank                  # D: delete the list (prices stay)
+uv run quant-rebalance bank                    # use it (also: quant-portfolio bank)
+uv run pytest                    # ~190 tests; database tests use TEST_DATABASE_URL (ihsg_test)
 ```
 
 Code: [src/quant/](../src/quant/) · schema: [sql/migrations/](../sql/migrations/) ·
