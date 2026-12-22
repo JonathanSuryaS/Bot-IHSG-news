@@ -37,6 +37,7 @@ Every section ends with **What it means for your money**, using one story: you p
 - [Skew and kurtosis](#skew-and-kurtosis)
 - [Portfolios](#portfolios)
 - [Ways to split](#ways-to-split)
+- [Testing the splits](#testing-the-splits)
 - [Coming next](#coming-next)
 
 ---
@@ -1604,6 +1605,118 @@ month by month.
 
 **Code:** `yearly_returns()`, `lowest_swing()`, `frontier()`, `frontier_trap()`, `print_frontier()`,
 `draw_frontier()` in [src/quant/portfolio.py](../src/quant/portfolio.py).
+
+---
+
+## Testing the splits
+
+**Answers:** if you had followed a split for years, choosing the weights with only what you knew
+at the time, what would really have happened? 2b judged the splits on the same data that built
+them (marking your own exam). Step 2c tests them **out of sample**. Built one piece at a time:
+
+| # | Piece | Status |
+|---|---|---|
+| 1 | The engine: walk forward month by month, equal split vs IHSG | ✅ |
+| 2 | Inverse volatility, risk parity, minimum-variance, plus trading costs | next |
+| 3 | Ledoit-Wolf shrinkage (a fix for noisy covariance) | later |
+| 4 | Research note: why 1/N is hard to beat | later |
+
+**Run it:** `uv run quant-rebalance`. A table, a year-by-year table, and a chart of Rp10 juta over
+time saved to `data/rebalance.png` (git-ignored).
+
+### Walk-forward: one month at a time
+
+```
+29 Dec 2017 close   look back one year (241 trading days), nothing later
+                    → which stocks have a year of prices?  60
+                    → equal: Rp10 juta ÷ 60 ≈ Rp167.000 each   (buy at this close)
+January 2018        hold; prices move, so the weights DRIFT
+31 Jan 2018 close   look back one year again (now up to 31 Jan) → choose → trade back to target
+… 108 times, until the last month-end before the last price (16 Dec 2026)
+```
+
+**Rules that keep it honest:**
+
+- **No look-ahead.** A choice at a close only sees returns up to that close. The test changes every
+  later price and checks that earlier choices don't move at all.
+- **A stock is used once it has a year of prices:** returns on at least 90% of the 241 days
+  (a few gaps allowed). AMMN, listed July 2023, joins only in mid-2024.
+- **Two kinds of returns.** To *choose*, only clean one-day returns (as in Phase 1). To *earn*, the
+  price carried across gaps: if a stock is suspended for a week and comes back 20% lower, you lose
+  that 20%. Dropping that return would hide the loss.
+- **No trade on the last day:** nothing is held after it.
+
+### Drift: why the weights don't stay put
+
+Rp10 juta, 50/50 in A and B. A rises 10%, B doesn't move:
+
+```
+A: Rp5 juta × 1,10 = Rp5,5 juta      →  5,5 ÷ 10,5 = 52,4%
+B: Rp5 juta × 1,00 = Rp5,0 juta      →  5,0 ÷ 10,5 = 47,6%
+total Rp10,5 juta
+```
+
+You didn't trade, but you now hold more A: winners grow into a bigger share. At the month-end the
+split is reset to 50/50 (Rp5,25 juta each): **sell Rp250.000 of A, buy Rp250.000 of B**. That
+trading is what rebalancing costs (piece 2). In 2a/2b the weights were held fixed every day, which
+is like rebalancing daily for free.
+
+### The numbers
+
+**Per year (compounded growth):**
+
+$$\text{per year} = \left(\frac{\text{end value}}{\text{start value}}\right)^{1/\text{years}} - 1, \qquad \text{years} = \frac{\text{trading days}}{241}$$
+
+Rp10 juta → Rp12,1 juta in 2 years: (12,1 ÷ 10)^(1/2) − 1 = 1,1 − 1 = **10% per year**. Not 10,5%
+(2,1 ÷ 2): growth compounds, so year 2 grows on top of year 1.
+
+**Swing, Sharpe, worst fall:** the same as in Phase 1, on the portfolio's daily returns. Sharpe
+uses the BI rate in force each day; `config/bi_rate.yaml` starts on 18 Feb 2021, so Sharpe covers
+only the days from then.
+
+### Result: equal vs IHSG (29 Dec 2017 → 16 Dec 2026)
+
+| | Rp10 juta → | Per year | Swings | Sharpe | Worst fall |
+|---|---|---|---|---|---|
+| IHSG (yardstick, price only) | Rp7,99 juta | −2,5% | 17,8% | −0,41 | −46,3% (Jan → Nov 2026) |
+| Equal, monthly | **Rp26,29 juta** | **+11,4%** | 21,0% | 0,33 | −46,9% (Feb 2019 → Mar 2020) |
+
+| Year | 2018 | 2019 | 2020 | 2021 | 2022 | 2023 | 2024 | 2025 | 2026 |
+|---|---|---|---|---|---|---|---|---|---|
+| IHSG | −2,5% | +1,7% | −5,1% | +10,1% | +4,1% | +6,2% | −2,7% | +22,1% | −41,3% |
+| Equal | +8,0% | +7,7% | +20,7% | +14,1% | +22,0% | +8,3% | +17,4% | **+61,4%** | −34,4% |
+
+**The IHSG row is a yardstick, not an investment.** IHSG is a number calculated from the prices of
+all IDX stocks; nobody can buy it. The row asks "what if Rp10 juta had moved exactly like that
+number?": 5.076,00 ÷ 6.355,65 = 0,799 → Rp7,99 juta.
+
+### ⚠ Why this result is too good: survivorship bias and dividends
+
+**Equal beat IHSG in every one of 9 years.** In finance, results that clean are a warning sign.
+
+The database holds **today's** IDX80 (plus 8 former members). A stock is in today's IDX80 largely
+**because it went up**. In 2025, several of today's members rose 300–1.100% (RMKE, IMPC, WIFI,
+ENRG, HRTA, DEWA); they made it into the index *after* soaring. The equal split gives each of them
+the same money as BBCA, so it rides those rockets, but in 2018 nobody could have known which
+stocks would be in the 2026 list. And stocks that crashed out of IDX80 before 2026 aren't in the
+database at all, so their losses never appear.
+
+So the gap to IHSG is **mostly not skill**. Part of it may be real (equal weight leans to smaller
+stocks; IHSG is dominated by a few giants), but this test can't separate the two.
+
+**Dividends tilt it too.** Our stock prices are adjusted, so they include dividends: BBCA's close of
+Rp4.380 on 29 Dec 2017 counts as Rp3.499. IHSG leaves dividends out (6.355,65 stays 6.355,65). The
+equal split collects them, the yardstick doesn't.
+
+**What still works:** the splits in piece 2 all use the **same** stocks, months and costs, so
+comparing them **with each other** is much fairer than comparing any of them with IHSG. The bias
+lifts them all.
+
+**The proper fix** (not done yet): load the past IDX80 lists (IDX publishes them twice a year) into
+`index_constituents`, then allow only the stocks that were in IDX80 at each date.
+
+**Code:** `run()`, `allowed()`, `month_ends()`, `per_year()`, `by_year()` in
+[src/quant/rebalance.py](../src/quant/rebalance.py).
 
 ---
 

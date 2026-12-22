@@ -39,6 +39,7 @@ quant-data = "quant.cli:main"
 quant-risk = "quant.risk:main"
 quant-tails = "quant.tails:main"
 quant-portfolio = "quant.portfolio:main"
+quant-rebalance = "quant.rebalance:main"
 
 
 [build-system]

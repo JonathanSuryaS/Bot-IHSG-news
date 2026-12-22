@@ -523,7 +523,7 @@ FRONTIER_PNG = "frontier.png"
 
 
 def print_frontier(r: PortfolioReport, path=None) -> None:
-    from brief import DATA_DIR
+    from quant import DATA_DIR
 
     cov = covariance(r.returns).to_numpy()
     mu = yearly_returns(r.returns)
