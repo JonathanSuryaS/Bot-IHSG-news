@@ -11,7 +11,8 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from quant.portfolio import (align, frontier, frontier_trap, inverse_vol, make_split,
+from quant.portfolio import (align, constant_correlation, covariance, frontier, frontier_trap,
+                             inverse_vol, ledoit_wolf, make_split,
                              min_variance, parse, portfolio_vol, risk_contributions,
                              risk_parity, to_lots, weighted_avg_vol)
 
@@ -223,6 +224,78 @@ def test_min_variance_weights_are_valid():
     w = min_variance(cov)
     assert w.sum() == pytest.approx(1) and (w >= 0).all()
     assert w[1] == pytest.approx(0, abs=1e-4)                  # the bumpier twin is dropped
+
+
+# Test 17c: a maximum per stock. Three independent stocks swinging 10%, 20%, 20%:
+#   free: 1/0,01 : 1/0,04 : 1/0,04 = 100 : 25 : 25 -> 66,7 / 16,7 / 16,7%
+#   at most 50%: A stops at 50%, the twins share the rest -> 50 / 25 / 25%
+def test_min_variance_with_a_maximum():
+    cov = np.diag([0.01, 0.04, 0.04])
+    assert min_variance(cov) == pytest.approx([2 / 3, 1 / 6, 1 / 6], abs=1e-4)
+    assert min_variance(cov, cap=0.5) == pytest.approx([0.5, 0.25, 0.25], abs=1e-4)
+    # a maximum that can't add up to 100% (3 x 20%) becomes the equal split
+    assert min_variance(cov, cap=0.2) == pytest.approx([1 / 3] * 3, abs=1e-6)
+
+
+# Test 17d: the simple picture: own swings stay, every pair gets the average
+#   correlation (0,8 + 0,2 + 0,2) / 3 = 0,4 -> covariance A,B = 0,4 x 0,2 x 0,3 = 0,024
+def test_constant_correlation():
+    vol = np.array([0.2, 0.3, 0.4])
+    corr = np.array([[1, .8, .2], [.8, 1, .2], [.2, .2, 1]])
+    simple = constant_correlation(corr * np.outer(vol, vol))
+    assert np.sqrt(np.diag(simple)) == pytest.approx(vol)
+    assert simple[0, 1] == pytest.approx(0.024)
+    assert (simple / np.outer(vol, vol))[np.triu_indices(3, 1)] == pytest.approx([0.4] * 3)
+
+
+def fake_returns(corr, vol, days, seed) -> pd.DataFrame:
+    true = np.asarray(corr) * np.outer(vol, vol)
+    return pd.DataFrame(np.random.default_rng(seed).multivariate_normal(np.zeros(len(vol)), true, days))
+
+
+# Test 17e: the pull, against the paper's formula written out one pair at a time
+def test_ledoit_wolf_matches_the_paper():
+    r = fake_returns([[1, .7, .1], [.7, 1, .3], [.1, .3, 1]], [.01, .02, .03], 60, seed=1)
+    x = (r - r.mean()).to_numpy()
+    days, n = x.shape
+    s = [[sum(x[t, i] * x[t, j] for t in range(days)) / days for j in range(n)] for i in range(n)]
+    c = [[s[i][j] / math.sqrt(s[i][i] * s[j][j]) for j in range(n)] for i in range(n)]
+    avg = (c[0][1] + c[0][2] + c[1][2]) / 3
+    pi = rho = gamma = 0.0
+    for i in range(n):
+        for j in range(n):
+            jump = [x[t, i] * x[t, j] - s[i][j] for t in range(days)]
+            pij = sum(v * v for v in jump) / days
+            pi += pij
+            if i == j:
+                rho += pij
+                continue
+            ti = sum((x[t, i] ** 2 - s[i][i]) * jump[t] for t in range(days)) / days
+            tj = sum((x[t, j] ** 2 - s[j][j]) * jump[t] for t in range(days)) / days
+            rho += avg / 2 * (math.sqrt(s[j][j] / s[i][i]) * ti + math.sqrt(s[i][i] / s[j][j]) * tj)
+            gamma += (avg * math.sqrt(s[i][i] * s[j][j]) - s[i][j]) ** 2
+    cov, pull = ledoit_wolf(r)
+    assert 0 < pull < 1 and pull == pytest.approx((pi - rho) / gamma / days)
+    # own swings unchanged, every pair moved toward the average
+    measured = covariance(r)
+    assert np.diag(cov) == pytest.approx(np.diag(measured))
+    assert cov.to_numpy() == pytest.approx(
+        (1 - pull) * measured.to_numpy() + pull * constant_correlation(measured))
+
+
+# Test 17f: what it's for: with 30 stocks and only 60 days, the shrunk covariance is
+#   closer to the truth than the measured one; with far more days it's pulled less
+def test_ledoit_wolf_is_closer_to_the_truth():
+    n = 30
+    vol = np.linspace(0.01, 0.03, n)
+    corr = np.full((n, n), 0.3) + 0.7 * np.eye(n)
+    corr[:10, :10] += 0.2 * (1 - np.eye(10))                   # ten "banks" are closer
+    true = corr * np.outer(vol, vol) * 241
+    for seed in range(5):
+        r = fake_returns(corr, vol, 60, seed)
+        cov, pull = ledoit_wolf(r)
+        assert np.linalg.norm(cov - true) < np.linalg.norm(covariance(r) - true)
+        assert ledoit_wolf(fake_returns(corr, vol, 3000, seed))[1] < pull
 
 
 # Test 17b: a stock that moves AGAINST the rest starts with a negative risk share;

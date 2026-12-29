@@ -109,11 +109,12 @@ short selling for most investors).
 
 **Build:**
 
-- [ ] `src/quant/portfolio.py`
-- [ ] Research note: compare equal-weight (1/N), minimum-variance and risk
+- [X] `src/quant/portfolio.py` (PR #9, #11), and the replay in `src/quant/rebalance.py` (PR #12, #13)
+- [X] Research note: compare equal-weight (1/N), minimum-variance and risk
   parity on IDX80, **out of sample**, rebalanced monthly
-- [ ] Bot: `/portfolio` shows the risk breakdown of your watchlist (who
-  contributes most risk), never "buy these weights"
+  ([research/portfolio-splits.md](research/portfolio-splits.md), PR #13)
+- [X] Bot: `/portfolio` shows the risk breakdown of your watchlist (who
+  contributes most risk), never "buy these weights" (PR #10, #12)
 
 **Done when:** the out-of-sample comparison is done, and you can explain why
 1/N is so hard to beat.

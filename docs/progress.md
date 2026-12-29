@@ -4,12 +4,12 @@ Where the IDX quant lab stands, what was decided and why. Direction and phases:
 [plan.md](plan.md). Terms: [glossary.md](glossary.md). Calculations with worked examples:
 [formulas.md](formulas.md). Bot features: [STATUS.md](STATUS.md).
 
-Last updated: 17 Dec 2026.
+Last updated: 30 Dec 2026.
 
 ```
 ✅ Phase 0  Fix the base, build the data store      done 16 Dec 2026
 ✅ Phase 1  Returns, risk and statistics (/risiko)  done 17 Dec 2026 (PR #5, #6; EWMA/GARCH open)
-👉 Phase 2  Portfolio construction
+👉 Phase 2  Portfolio construction (/portfolio)        research done 30 Dec 2026 (PR #9–#13; saved lists in Telegram open)
    Phase 3  Backtesting and factor investing
    Phase 4  Time series and statistical arbitrage
    Phase 5  Financial engineering, derivatives, fixed income
@@ -142,6 +142,69 @@ Code: [src/quant/risk.py](../src/quant/risk.py) (math + terminal) ·
   so `quant-risk CODE 10` computes Sharpe from then on.
 - **`/risiko` uses the database,** which only refreshes when `update` + `check` run (it warns
   when prices are > 5 days old).
+
+---
+
+## Phase 2: what was built
+
+**The question:** how should Rp10 juta be split over several stocks, and does a clever split beat an
+equal one? **The answer:** calmer yes, richer not proven. Full note:
+[research/portfolio-splits.md](research/portfolio-splits.md).
+
+| Step | What | PR |
+|---|---|---|
+| 2a | Risk of a group of stocks, who causes it, and whole lots of 100 shares (`quant-portfolio`) | #9 |
+| 2b | Ways to split: inverse volatility, risk parity, minimum-variance, efficient frontier | #11 |
+| 2d | `/portfolio` in Telegram (Indonesian), later comparing 4 ways to split | #10, #12 |
+| 2c, pieces 1–2 | Replay of the past, month by month, after fees (`quant-rebalance`) | #12 |
+| — | Saved stock lists (`quant-list`) and a [case study with 5 stocks](case-study-splits.md) | #12 |
+| 2c, piece 3 | A 20% maximum per stock, and Ledoit-Wolf shrinkage | #13 |
+| 2c, piece 4 | Research note: [does a clever split beat an equal split?](research/portfolio-splits.md) | #13 |
+
+### Commands
+
+```bash
+uv run quant-portfolio BBCA BBRI ASII             # risk of a group, and the ways to split it
+uv run quant-rebalance                            # replay 9 years, all stocks
+uv run quant-rebalance --without IMPC,RMKE,HRTA   # ...without some stocks
+uv run quant-rebalance bank                       # ...only a saved list
+/portfolio BBCA BBRI ASII                         # in Telegram
+```
+
+Code: [src/quant/portfolio.py](../src/quant/portfolio.py) (the splits) ·
+[src/quant/rebalance.py](../src/quant/rebalance.py) (the replay) ·
+[src/quant/lists.py](../src/quant/lists.py) (saved lists).
+
+### What the numbers showed (29 Dec 2017 → 21 Dec 2026, after fees)
+
+| | Rp10 juta → | Swing per year | Without IMPC, RMKE and HRTA |
+|---|---|---|---|
+| Equal | Rp25,70 juta | 21,1% | Rp23,89 juta |
+| Inverse volatility | Rp24,13 juta | 19,3% | Rp21,87 juta |
+| Risk parity | Rp28,37 juta | 18,3% | Rp24,28 juta |
+| Minimum-variance | Rp34,66 juta | 14,8% | Rp23,34 juta |
+| Minimum-variance, max 20% | Rp39,59 juta | 15,3% | Rp23,11 juta |
+| Minimum-variance, shrunk | Rp28,10 juta | 14,5% | Rp22,16 juta |
+
+- **The calmer ride held up:** each method was calmer than equal in at least 8 of 9 years.
+- **The extra money did not:** no lead over equal is larger than its own noise.
+- **Minimum-variance once put 87% into IMPC,** a stock whose price barely moved. The 20% maximum fixed
+  it; Ledoit-Wolf made it 96%.
+
+### Decisions (and why)
+
+| Decision | Why |
+|---|---|
+| **Each choice sees only the year before it** | using later prices would be cheating |
+| **Fees in every result** | methods that trade more should pay more |
+| **20% maximum, fixed beforehand** | trying many and keeping the best only finds luck |
+| **Race repeated without the 3 luckiest stocks** | shows whether a method or a few stocks did the work |
+| **The two fixes stay out of Telegram** | they are research; `/portfolio` keeps the 4 basic splits |
+
+### Known gaps (Phase 2)
+
+- **Survivorship bias:** past IDX80 lists aren't loaded, so all results are too good. Needed before Phase 3.
+- **Saved lists don't work in Telegram yet** (`/list`, and `/portfolio` with a list name).
 
 ---
 

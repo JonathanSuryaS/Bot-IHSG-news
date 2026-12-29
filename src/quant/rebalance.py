@@ -13,6 +13,8 @@ the first month with a full year of history to the last price in the database.
 Piece 1: the engine, with the equal split, next to IHSG as a yardstick.
 Piece 2: inverse volatility, risk parity and minimum-variance in the same race,
 with trading fees and the sales tax taken out at every rebalance.
+Piece 3: two tries at fixing minimum-variance, which once put 87% in one stock:
+a maximum of 20% per stock, and Ledoit-Wolf shrinkage of the covariance.
 Formulas explained: docs/formulas.md, section "Testing the splits".
 
 Honesty rules:
@@ -38,13 +40,15 @@ from typing import Callable
 import numpy as np
 import pandas as pd
 
-from quant.portfolio import covariance, inverse_vol, min_variance, risk_parity
+from quant.portfolio import covariance, inverse_vol, ledoit_wolf, min_variance, risk_parity
 from quant.risk import (BENCHMARK, INVEST, TRADING_DAYS, day, drawdown, load_bi_rate, num, pct,
                         risk_free_daily, rupiah, sharpe)
 
 LOOKBACK = 241        # one year of trading days, the window each choice may look at
 MIN_COVERAGE = 0.9    # a stock needs returns on at least 90% of those days to be used
 MIN_MOVING = 0.5      # and a price that changed on at least half of them (not stuck)
+MAX_SHARE = 0.20      # the capped split's maximum per stock. Chosen before seeing any result
+                      # (at least 5 stocks); trying many values and keeping the best is cheating
 CHART = "rebalance.png"
 
 # What trading costs, as a share of the amount traded. All-in retail online rates
@@ -73,11 +77,23 @@ def by_covariance(method: Callable) -> Rule:
     return rule
 
 
+def capped(window: pd.DataFrame) -> pd.Series:
+    """Minimum-variance with at most MAX_SHARE in one stock."""
+    return by_covariance(lambda cov: min_variance(cov, cap=MAX_SHARE))(window)
+
+
+def shrunk(window: pd.DataFrame) -> pd.Series:
+    """Minimum-variance on the Ledoit-Wolf covariance instead of the measured one."""
+    return pd.Series(min_variance(ledoit_wolf(window.fillna(0))[0]), index=window.columns)
+
+
 METHODS: dict[str, Rule] = {
     "equal": equal,
     "inverse volatility": by_covariance(inverse_vol),
     "risk parity": by_covariance(risk_parity),
     "minimum-variance": by_covariance(min_variance),
+    "min-var, max 20%": capped,
+    "min-var, shrunk": shrunk,
 }
 
 
@@ -383,9 +399,14 @@ def print_results(runs: list[Run], rf: pd.Series, rf_from: pd.Timestamp,
                   f"{num(c.stocks, 0):>13}   {pct(c.biggest, 0)} in {c.biggest_code}")
     print("  · moved/month = share of the money moved to other stocks in an average month")
     print("  · biggest position = the most it ever put into one stock at a rebalance")
+    print("  · max 20% = never more than 20% in one stock; shrunk = Ledoit-Wolf: extreme"
+          " correlations pulled toward the average")
+    if held[-1] <= 1 / MAX_SHARE:
+        print(f"  · with {held[-1]} stocks, 'max 20%' has no room to choose: it's the equal split")
 
     years = pd.concat({r.name: by_year(r) for r in runs}, axis=1)
-    short = {"inverse volatility": "inv. vol", "minimum-variance": "min-var", "risk parity": "risk par."}
+    short = {"inverse volatility": "inv. vol", "minimum-variance": "min-var", "risk parity": "risk par.",
+             "min-var, max 20%": "mv max20", "min-var, shrunk": "mv shrunk"}
     print(f"\n  BY YEAR    " + "".join(f"{short.get(r.name, r.name):>10}" for r in runs) + "   best method")
     for y, row in years.iterrows():
         best = row.drop(BENCHMARK).idxmax()
@@ -405,7 +426,8 @@ def draw(runs: list[Run], path) -> None:
     import matplotlib.pyplot as plt
 
     colors = {BENCHMARK: "#6b7280", "equal": "#16a34a", "inverse volatility": "#f59e0b",
-              "risk parity": "#9333ea", "minimum-variance": "#dc2626"}
+              "risk parity": "#9333ea", "minimum-variance": "#dc2626",
+              "min-var, max 20%": "#0891b2", "min-var, shrunk": "#f9a8d4"}
     fig, ax = plt.subplots(figsize=(10, 5.5), dpi=130)
     for r in runs:
         ax.plot(r.value.index, r.value / 1e6, label=r.name, linewidth=1.6,
