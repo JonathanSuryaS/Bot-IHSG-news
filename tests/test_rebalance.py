@@ -173,10 +173,18 @@ def test_turnover(flat_ok):
 # Test 13: every method gives valid weights each month, and the calmer stock gets more
 def test_methods_give_valid_weights():
     for name, rule in METHODS.items():
-        for c in run(wiggly(), rule, name).choices:
+        for c in run(wiggly(8), rule, name).choices:
             assert c.weights.sum() == pytest.approx(1) and (c.weights >= 0).all(), name
             if name != "equal":
-                assert c.weights["A"] > c.weights["D"], name
+                assert c.weights["A"] > c.weights["H"], name
+
+
+# Test 13b: the maximum holds at every rebalance, where plain minimum-variance breaks it
+def test_maximum_per_stock():
+    top = {name: max(c.weights.max() for c in run(wiggly(8), METHODS[name]).choices)
+           for name in ("minimum-variance", "min-var, max 20%")}
+    assert top["minimum-variance"] > 0.25
+    assert top["min-var, max 20%"] == pytest.approx(0.20, abs=1e-6)
 
 
 # Test 14: a stock stuck at one price is never bought, though its swing of 0 looks calm
@@ -195,6 +203,8 @@ def test_command_without(monkeypatch, capsys, tmp_path):
     assert rb.main(["--without", "d"]) == 0
     out = capsys.readouterr().out
     assert "LEFT OUT: D" in out and "3 at the start → 3 at the end" in out
+    assert "min-var, max 20%" in out and "min-var, shrunk" in out
+    assert "with 3 stocks, 'max 20%' has no room" in out
     assert "minimum-variance" in out and (tmp_path / "rebalance-without.png").exists()
     assert rb.main(["--without", "NOPE"]) == 1
     for bad in (["--without"], ["--oops"], ["A", "--without", ","]):

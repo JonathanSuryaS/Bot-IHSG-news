@@ -1623,8 +1623,8 @@ them (marking your own exam). Step 2c tests them **out of sample**. Built one pi
 |---|---|---|
 | 1 | The engine: walk forward month by month, equal split vs IHSG | ✅ |
 | 2 | Inverse volatility, risk parity, minimum-variance, plus trading costs | ✅ |
-| 3 | Ledoit-Wolf shrinkage (a fix for noisy covariance) | next |
-| 4 | Research note: why 1/N is hard to beat | later |
+| 3 | Two fixes for "too much in one stock": a 20% maximum, and Ledoit-Wolf shrinkage | ✅ |
+| 4 | Research note: why 1/N is hard to beat | next |
 
 **Run it:** `uv run quant-rebalance`. A table, a year-by-year table, and a chart of Rp10 juta over
 time saved to `data/rebalance.png` (git-ignored).
@@ -1805,12 +1805,123 @@ earned minimum-variance the most (`uv run quant-rebalance --without IMPC,RMKE,HR
 - **Survivorship bias does not lift every method equally.** Minimum-variance bets big on a few
   stocks, and here every stock it could pick is one that survived.
 - **Nobody would hold 87% in one stock.** That's the "error maximizer" problem again: one quiet
-  year looked like safety. Shrinkage (piece 3) targets it.
+  year looked like safety. Piece 3 tries two fixes.
 
 **Every variant run:** equal without fees Rp25,76 juta; equal without fees and with stuck stocks
-allowed (piece 1) Rp26,29 juta; the four methods above; the four without IMPC, RMKE and HRTA.
+allowed (piece 1) Rp26,29 juta; the four methods above; the four without IMPC, RMKE and HRTA. Piece 3
+adds the two below, each with and without those 3 stocks, and with the 5 case-study stocks. The 20%
+maximum was fixed before its 9-year result was seen, and no other maximum was tried.
 
-**Code:** `METHODS`, `trade()`, `trading()`, `run()`, `allowed()`, `month_ends()`, `per_year()`,
+### Fixing "87% in one stock"
+
+**What happened.** On 30 Jul 2020 minimum-variance put 86,9% of the money into IMPC. Over the past
+year IMPC swung 7,8%; the second calmest of the 64 stocks, HRUM, swung 23,9%. IMPC's price didn't
+change at all on 108 of the 241 days. The method sees "very calm" and never asks why.
+
+```
+effect on your money = share in the stock × the stock's fall
+IMPC falls 30%:        87% × 30% = 26% of all your money lost
+with 20% in IMPC:      20% × 30% =  6% lost
+```
+
+**Fix 1: a maximum per stock**
+
+```
+find the calmest mix, but no stock may get more than 20% of the money
+```
+
+By hand, with three independent stocks swinging 10%, 20% and 20%, and a maximum of 50%:
+
+```
+no maximum: share = (1 ÷ swing²) ÷ all of them added up       (only when stocks are independent)
+            1 ÷ 0,10² = 100,  1 ÷ 0,20² = 25,  1 ÷ 0,20² = 25     added up = 150
+            100 ÷ 150 = 66,7%   25 ÷ 150 = 16,7%   25 ÷ 150 = 16,7%
+maximum 50%: the first stock stops at 50%; the other two swing the same, so they split the rest:
+            50%   25%   25%
+```
+
+20% means at least 5 stocks. With 5 stocks or fewer there is nothing left to choose, so it becomes
+the equal split.
+
+**Fix 2: Ledoit-Wolf shrinkage**
+
+86 stocks make 86 × 85 ÷ 2 = 3.655 pairs, measured on only 241 days, so some look special by luck.
+Shrinkage believes the measurement only partly:
+
+```
+new correlation = (1 − pull) × measured correlation + pull × average correlation of all pairs
+```
+
+Each stock keeps its own swing. The pull comes from the data:
+
+```
+pull = (noise − shared noise) ÷ distance ÷ number of days        (kept between 0 and 1)
+noise        = how much each pair's covariance jumps around from day to day
+shared noise = the part of that noise the "everyone has the average correlation" picture has too
+distance     = how far the measured covariances are from that simple picture, squared and added up
+```
+
+Noisy numbers, or a simple picture that is nearly right, give a bigger pull. The 5 stocks of the case
+study on 29 Dec 2017: the average of the 10 correlations is 0,239 and the pull comes out at 0,608, so
+the measurement counts for 1 − 0,608 = 0,392:
+
+| Pair | Measured | Calculation | New |
+|---|---|---|---|
+| BBCA and BBRI | 0,364 | 0,392 × 0,364 + 0,608 × 0,239 | **0,288** |
+| BBCA and TLKM | 0,217 | 0,392 × 0,217 + 0,608 × 0,239 | **0,231** |
+| BBCA and ASII | 0,325 | 0,392 × 0,325 + 0,608 × 0,239 | **0,273** |
+| BBCA and ADRO | 0,166 | 0,392 × 0,166 + 0,608 × 0,239 | **0,210** |
+| BBRI and TLKM | 0,239 | 0,392 × 0,239 + 0,608 × 0,239 | **0,239** |
+| BBRI and ASII | 0,313 | 0,392 × 0,313 + 0,608 × 0,239 | **0,268** |
+| BBRI and ADRO | 0,081 | 0,392 × 0,081 + 0,608 × 0,239 | **0,177** |
+| TLKM and ASII | 0,325 | 0,392 × 0,325 + 0,608 × 0,239 | **0,273** |
+| TLKM and ADRO | 0,164 | 0,392 × 0,164 + 0,608 × 0,239 | **0,210** |
+| ASII and ADRO | 0,201 | 0,392 × 0,201 + 0,608 × 0,239 | **0,224** |
+
+Extreme pairs (BBRI and ADRO) move the most, average ones (BBRI and TLKM) hardly at all.
+Source: Ledoit & Wolf, "Honey, I Shrunk the Sample Covariance Matrix" (2004).
+
+**The same day again, 30 Jul 2020** (pull 0,444):
+
+| | IMPC | HRUM | DSNG | AMRT |
+|---|---|---|---|---|
+| Minimum-variance | 86,9% | 4,1% | 3,2% | 1,8% |
+| Maximum 20% | **20,0%** | 20,0% | 14,1% | 9,6% |
+| Shrunk | **95,7%** | 3,2% | 1,1% | 0,0% |
+
+**Result over 9 years** (29 Dec 2017 → 21 Dec 2026, after fees):
+
+| | Rp10 juta → | Per year | Swings | Worst fall | Fees | Biggest position |
+|---|---|---|---|---|---|---|
+| Equal | Rp25,70 juta | +11,1% | 21,1% | −47,6% | Rp393.000 | 2% |
+| Minimum-variance | Rp34,66 juta | +14,8% | 14,8% | −33,7% | Rp1,20 juta | 87% in IMPC |
+| **Maximum 20%** | **Rp39,59 juta** | +16,5% | 15,3% | −34,7% | Rp1,39 juta | **20%** |
+| Shrunk | Rp28,10 juta | +12,2% | 14,5% | −32,5% | Rp908.000 | 96% in IMPC |
+
+Without IMPC, RMKE and HRTA:
+
+| | Rp10 juta → | Per year | Swings | Worst fall | Biggest position |
+|---|---|---|---|---|---|
+| Equal | Rp23,89 juta | +10,2% | 21,3% | −48,6% | 2% |
+| Minimum-variance | Rp23,34 juta | +9,9% | 17,0% | −39,1% | 40% in KPIG |
+| Maximum 20% | Rp23,11 juta | +9,8% | **15,8%** | −39,5% | **20%** |
+| Shrunk | Rp22,16 juta | +9,3% | 17,4% | −38,3% | 45% in KPIG |
+
+**What we can say:**
+
+- **The maximum fixed the problem it was meant to fix.** No position goes above 20%, and the ride
+  stays about as calm (15,3% against 14,8%; without the 3 stocks it is even calmer).
+- **Its Rp39,59 juta is not proof of a better method.** Without 3 lucky stocks, the lead over equal is
+  gone again (Rp23,11 against Rp23,89 juta).
+- **Shrinkage did not fix it.** It put even more into one stock (96%), and the biggest position grew in
+  64 of 108 months. It changes how stocks move *together*, but the trouble was how calm IMPC looked *on
+  its own*. It did cut trading: 13,2% moved per month instead of 15,3%, and lower fees.
+- A different kind of shrinkage, one that also pulls each stock's own swing toward the average, might
+  do better here. Not tried.
+
+
+**Code:** `min_variance(cap=…)`, `ledoit_wolf()` and `constant_correlation()` in
+[src/quant/portfolio.py](../src/quant/portfolio.py); `METHODS`, `trade()`, `trading()`, `run()`, `allowed()`, `month_ends()`, `per_year()`,
 `by_year()` in
 [src/quant/rebalance.py](../src/quant/rebalance.py).
 
@@ -1824,5 +1935,4 @@ Added here as each step is built (see [progress.md](progress.md)):
   calm and storm periods (GARCH).
 - **Filtered historical simulation**: real past days rescaled to today's volatility (passed the
   backtest for 5 of 6 in the fat-tails note).
-- **Testing the splits (Phase 2c)**: rebalancing month by month on data each split never saw,
-  and shrinking a noisy covariance matrix (Ledoit-Wolf).
+- **Phase 2c, last piece**: the research note on why the equal split is so hard to beat.

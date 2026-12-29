@@ -65,6 +65,49 @@ def covariance(returns: pd.DataFrame) -> pd.DataFrame:
     return returns.cov(ddof=1) * TRADING_DAYS
 
 
+def constant_correlation(cov) -> np.ndarray:
+    """A simpler picture of the same stocks: each keeps its own swing, but every
+    pair gets the same correlation, the average of all pairs."""
+    s = np.asarray(cov, float)
+    vol = np.sqrt(np.diag(s))
+    n = len(s)
+    corr = s / np.outer(vol, vol)
+    average = (corr.sum() - n) / (n * (n - 1))
+    out = average * np.outer(vol, vol)
+    np.fill_diagonal(out, vol ** 2)
+    return out
+
+
+def ledoit_wolf(returns: pd.DataFrame) -> tuple[pd.DataFrame, float]:
+    """Shrinkage: trust the measured covariance only partly -> (covariance per year, pull).
+        shrunk = (1 − pull) × measured + pull × constant_correlation(measured)
+    The pull (0 to 1) comes from the data (Ledoit & Wolf 2004, "Honey, I Shrunk the
+    Sample Covariance Matrix"):
+        pull = (noise − noise the simple picture shares) / distance² / number of days
+        noise    = how much each covariance jumps around from day to day (pi)
+        shared   = the part of that noise the simple picture has too (rho)
+        distance = how far the measured numbers are from the simple picture (gamma)
+    Noisy data or a good simple picture -> a bigger pull.
+    Each stock's own swing is left as measured; only the togetherness changes."""
+    x = (returns - returns.mean()).to_numpy()
+    days, n = x.shape
+    s = x.T @ x / days
+    var, vol = np.diag(s).copy(), np.sqrt(np.diag(s))
+    target = constant_correlation(s)
+    average = (target[0, 1] / (vol[0] * vol[1])) if n > 1 else 0.0
+
+    pi = (x ** 2).T @ (x ** 2) / days - s ** 2
+    theta = (x ** 3).T @ x / days - var[:, None] * s     # how var_i and cov_ij jump together
+    np.fill_diagonal(theta, 0)
+    rho = np.trace(pi) + average * (np.outer(1 / vol, vol) * theta).sum()
+    gamma = ((target - s) ** 2).sum()
+    pull = 0.0 if gamma < 1e-12 * (s ** 2).sum() else \
+        float(np.clip((pi.sum() - rho) / gamma / days, 0, 1))
+
+    measured = covariance(returns)
+    return (1 - pull) * measured + pull * constant_correlation(measured), pull
+
+
 def portfolio_vol(weights, cov) -> float:
     """sigma_p = sqrt(w' Σ w). With 2 stocks this is
     sqrt(w1² σ1² + w2² σ2² + 2 w1 w2 ρ σ1 σ2)."""
@@ -121,10 +164,10 @@ def risk_parity(cov, tol: float = 1e-6, max_rounds: int = 1000) -> np.ndarray:
     return x / x.sum()
 
 
-def lowest_swing(cov, mean_returns=None, target=None) -> np.ndarray:
+def lowest_swing(cov, mean_returns=None, target=None, cap: float = 1.0) -> np.ndarray:
     """The split with the smallest wᵀΣw, with no short-selling, found by an
     optimizer (scipy SLSQP) under these rules:
-        every weight between 0 and 1;  all weights add up to 1;
+        every weight between 0 and `cap`;  all weights add up to 1;
         and, if a target is given, the split's average return = target."""
     from scipy.optimize import minimize
 
@@ -140,7 +183,7 @@ def lowest_swing(cov, mean_returns=None, target=None) -> np.ndarray:
         np.full(n, 1 / n),
         jac=lambda w: 2 * s @ w * scale,
         method="SLSQP",
-        bounds=[(0, 1)] * n,
+        bounds=[(0, max(cap, 1 / n))] * n,   # 4 stocks can't all stay under 20%: then 25%
         constraints=rules,
         options={"ftol": 1e-12, "maxiter": 500},
     )
@@ -148,11 +191,12 @@ def lowest_swing(cov, mean_returns=None, target=None) -> np.ndarray:
     return w / w.sum()
 
 
-def min_variance(cov) -> np.ndarray:
-    """The split that swings the least, with no short-selling.
+def min_variance(cov, cap: float = 1.0) -> np.ndarray:
+    """The split that swings the least, with no short-selling, and at most `cap`
+    of the money in one stock (1.0 = no maximum).
     The plain formula (w ∝ Σ⁻¹·1) can give NEGATIVE weights when two stocks are
     near-twins, so the optimizer searches instead (see lowest_swing)."""
-    return lowest_swing(cov)
+    return lowest_swing(cov, cap=cap)
 
 
 # ---------- 4. efficient frontier: adds the PAST average return ----------
