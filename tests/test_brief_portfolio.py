@@ -13,7 +13,7 @@ import pandas as pd
 import pytest
 
 import quant.portfolio as qp
-from brief import portfolio
+from brief import lists, portfolio
 from quant.db import ConfigError
 
 T = pd.Timestamp
@@ -97,9 +97,32 @@ def test_arguments(monkeypatch, capsys):
     assert portfolio.main(["bbca.jk, adro"]) == 0 and seen[-1] == ["BBCA", "ADRO"]
     capsys.readouterr()
 
-    for bad in (["BBCA"], ["BBCA", "10"], [" ".join(f"S{i}" for i in range(11))]):
+    for bad in (["BBCA", "bbca.jk"], ["BBCA", "10"], [" ".join(f"S{i}" for i in range(11))]):
         assert portfolio.main(bad) == 2
         assert "Format: /portfolio" in capsys.readouterr().out
+
+
+# Test 4b: one word is a saved list, never a stock code
+def test_saved_list(monkeypatch, capsys):
+    seen = []
+    yours = {"bank": ["BBCA", "BBRI", "BMRI"], "big": [f"S{i}" for i in range(11)]}
+
+    def codes_in(name):
+        if name not in yours:
+            raise lists.Refused(f"Tidak ada daftar bernama '{name}'")
+        return yours[name]
+    monkeypatch.setattr(lists, "codes_in", codes_in)
+    monkeypatch.setattr(qp, "analyze", lambda codes, years: seen.append(codes) or REPORT)
+
+    assert portfolio.main(["Bank"]) == 0 and seen == [["BBCA", "BBRI", "BMRI"]]
+    out = capsys.readouterr().out
+    assert "📦 Portofolio dari daftar 'bank'" in out and "Watchlist" not in out
+    assert portfolio.main(["BBCA"]) == 1
+    out = capsys.readouterr().out
+    assert "Tidak ada daftar bernama 'bbca'" in out and "ketik minimal 2" in out
+    assert portfolio.main(["big"]) == 1
+    assert "berisi 11 saham" in capsys.readouterr().out
+    assert len(seen) == 1                      # nothing was calculated for the refused ones
 
 
 # Test 5: friendly errors, in Indonesian

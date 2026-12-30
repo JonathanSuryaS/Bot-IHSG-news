@@ -14,6 +14,7 @@
 (IHSG + saham IDX80, dari database harga)
 /portfolio — watchlist sebagai satu portofolio: gejolak gabungan, penyumbang risiko, 4 cara membagi dana
 /portfolio BBCA BBRI ADRO — cek kelompok saham lain (2–10 saham IDX80)
+/portfolio bank — cek daftar yang kamu simpan
 
 🏦 Fundamental & valuasi
 /fundamental BBRI — laporan keuangan 4 tahun + tren
@@ -36,6 +37,13 @@
 /watch list — lihat watchlist
 /watch add BMRI — tambah saham
 /watch remove ASII — hapus saham
+
+📁 Daftar saham (untuk /portfolio, terpisah dari watchlist)
+/list — lihat semua daftar
+/list create bank BBCA BBRI BMRI — buat daftar
+/list add bank BBNI — tambah saham
+/list remove bank BMRI — keluarkan saham
+/list delete bank — hapus daftarnya
 
 🔔 Alert
 /alert show — lihat pengaturan
