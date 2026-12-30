@@ -9,7 +9,7 @@ Last updated: 30 Dec 2026.
 ```
 ✅ Phase 0  Fix the base, build the data store      done 16 Dec 2026
 ✅ Phase 1  Returns, risk and statistics (/risiko)  done 17 Dec 2026 (PR #5, #6; EWMA/GARCH open)
-👉 Phase 2  Portfolio construction (/portfolio)        research done 30 Dec 2026 (PR #9–#13; saved lists in Telegram open)
+👉 Phase 2  Portfolio construction (/portfolio)        built 30 Dec 2026 (PR #9–#14)
    Phase 3  Backtesting and factor investing
    Phase 4  Time series and statistical arbitrage
    Phase 5  Financial engineering, derivatives, fixed income
@@ -160,6 +160,7 @@ equal one? **The answer:** calmer yes, richer not proven. Full note:
 | — | Saved stock lists (`quant-list`) and a [case study with 5 stocks](case-study-splits.md) | #12 |
 | 2c, piece 3 | A 20% maximum per stock, and Ledoit-Wolf shrinkage | #13 |
 | 2c, piece 4 | Research note: [does a clever split beat an equal split?](research/portfolio-splits.md) | #13 |
+| — | Saved lists in Telegram: `/list`, and `/portfolio bank` | #14 |
 
 ### Commands
 
@@ -169,11 +170,14 @@ uv run quant-rebalance                            # replay 9 years, all stocks
 uv run quant-rebalance --without IMPC,RMKE,HRTA   # ...without some stocks
 uv run quant-rebalance bank                       # ...only a saved list
 /portfolio BBCA BBRI ASII                         # in Telegram
+/list create bank BBCA BBRI BMRI                  # in Telegram: save a list (also show, add, remove, delete)
+/portfolio bank                                   # in Telegram: use it
 ```
 
 Code: [src/quant/portfolio.py](../src/quant/portfolio.py) (the splits) ·
 [src/quant/rebalance.py](../src/quant/rebalance.py) (the replay) ·
-[src/quant/lists.py](../src/quant/lists.py) (saved lists).
+[src/quant/lists.py](../src/quant/lists.py) (saved lists) ·
+[src/brief/portfolio.py](../src/brief/portfolio.py) and [src/brief/lists.py](../src/brief/lists.py) (Telegram).
 
 ### What the numbers showed (29 Dec 2017 → 21 Dec 2026, after fees)
 
@@ -199,12 +203,12 @@ Code: [src/quant/portfolio.py](../src/quant/portfolio.py) (the splits) ·
 | **Fees in every result** | methods that trade more should pay more |
 | **20% maximum, fixed beforehand** | trying many and keeping the best only finds luck |
 | **Race repeated without the 3 luckiest stocks** | shows whether a method or a few stocks did the work |
+| **One word = a saved list, two or more = stock codes** | keeps "bank" (your list) apart from BANK (a real stock code) |
 | **The two fixes stay out of Telegram** | they are research; `/portfolio` keeps the 4 basic splits |
 
 ### Known gaps (Phase 2)
 
 - **Survivorship bias:** past IDX80 lists aren't loaded, so all results are too good. Needed before Phase 3.
-- **Saved lists don't work in Telegram yet** (`/list`, and `/portfolio` with a list name).
 
 ---
 

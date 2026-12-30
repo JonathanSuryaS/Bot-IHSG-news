@@ -15,6 +15,8 @@ Short version. Details: [bot-build-log.md](bot-build-log.md), [plan.md](plan.md)
 | Chart | `/chart BBRI` · `/chart IHSG weekly` (image + MA/RSI/MACD/support/resistance/candle pattern) | none for the numbers (Python); chat model only starts it |
 | Dividends | `/dividen BBRI` · `/dividen BBRI 3800` (with your buy price) | none for the numbers (Python); chat model only relays |
 | Learn ratios | `/formula` · `/formula ROE` · `/formula ROE BBRI` (text in `config/formulas.yaml`) | none for the content (Python); chat model only relays |
+| Portfolio risk | `/portfolio` (watchlist) · `/portfolio BBCA BBRI ADRO` · `/portfolio bank` (a saved list) | none for the numbers (Python); chat model only relays |
+| Saved lists | `/list` · `/list create bank BBCA BBRI BMRI` · `/list add` / `remove` / `delete` (same lists as `quant-list`) | none for the content (Python); chat model only relays |
 | Watchlist | `/watch list` · `/watch add BMRI` · `/watch remove ASII` | deepseek-v4.1-flash-1017 |
 | Alert settings | `/alert show` · `/alert set TLKM move 2` · `/alert off ASII` | deepseek-v4.1-flash-1017 |
 | Command list | `/menu` (text in `config/menu.txt`) | none (quick command, 0 tokens) |

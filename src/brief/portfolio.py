@@ -1,7 +1,8 @@
-"""/portfolio [KODE ...]: how risky a group of stocks is together, for Telegram, in Indonesian.
+"""/portfolio [KODE ... or a list name]: how risky a group of stocks is together, for Telegram, in Indonesian.
 
     uv run brief-portfolio                  # your watchlist, equal split
     uv run brief-portfolio BBCA BBRI ADRO   # any 2 to 10 stocks
+    uv run brief-portfolio bank             # a list saved with /list (one word = a list name)
 
 Kept simple on purpose: no money and no lots (those are in the terminal command
 `quant-portfolio`). It answers: is this group really diversified, which stock
@@ -17,13 +18,15 @@ from __future__ import annotations
 import sys
 from datetime import date, datetime
 
+from brief import lists
 from brief.holidays import WIB
 from brief.risiko import STALE_DAYS, _is_database_problem, tgl
 from quant.portfolio import NotEnoughStocks, PortfolioReport, ShortHistory
 from quant.risk import num, pct
 
 USAGE = ("Format: /portfolio  (watchlist kamu)  atau  /portfolio KODE KODE ... "
-         "(2 sampai 10 saham, contoh: /portfolio BBCA BBRI ADRO)")
+         "(2 sampai 10 saham, contoh: /portfolio BBCA BBRI ADRO)  atau  /portfolio NAMA "
+         "(daftar dari /list, contoh: /portfolio bank)")
 MAX_CODES = 10
 YEARS = 5
 
@@ -61,9 +64,11 @@ def split_lines(r: PortfolioReport) -> list[str]:
     return L
 
 
-def render(r: PortfolioReport, today: date | None = None, from_watchlist: bool = False) -> str:
+def render(r: PortfolioReport, today: date | None = None, from_watchlist: bool = False,
+           list_name: str | None = None) -> str:
     today = today or datetime.now(WIB).date()
-    title = "Watchlist kamu sebagai satu portofolio" if from_watchlist else "Portofolio"
+    title = ("Watchlist kamu sebagai satu portofolio" if from_watchlist else
+             f"Portofolio dari daftar '{list_name}'" if list_name else "Portofolio")
     L = [f"📦 {title}",
          f"{' · '.join(r.codes)}",
          f"Bobot sama · {r.years} tahun terakhir ({tgl(r.start)} → {tgl(r.end)})"]
@@ -112,17 +117,26 @@ def render(r: PortfolioReport, today: date | None = None, from_watchlist: bool =
 
 def main(argv: list[str] | None = None) -> int:
     args = " ".join(sys.argv[1:] if argv is None else argv).replace(",", " ").split()
-    codes = list(dict.fromkeys(a.upper().removesuffix(".JK") for a in args))
+    list_name = args[0].lower() if len(args) == 1 else None      # one word = a saved list
+    codes = [] if list_name else list(dict.fromkeys(a.upper().removesuffix(".JK") for a in args))
     if any(not c.isalpha() for c in codes) or len(codes) == 1 or len(codes) > MAX_CODES:
         print(USAGE)
         return 2
 
     from quant.portfolio import analyze, watchlist_codes
 
-    from_watchlist = not codes
+    from_watchlist = not args
     try:
+        if list_name:
+            codes = lists.codes_in(list_name)
+            if len(codes) > MAX_CODES:
+                print(f"Daftar '{list_name}' berisi {len(codes)} saham; /portfolio hanya bisa sampai {MAX_CODES}.")
+                return 1
         codes = codes or watchlist_codes()
         report = analyze(codes, years=YEARS)
+    except lists.Refused as e:
+        print(f"❌ {e}\nSatu kata = nama daftar. Untuk kode saham, ketik minimal 2: /portfolio BBCA BBRI")
+        return 1
     except NotEnoughStocks as e:
         missing = f" Tidak ada di database: {', '.join(e.missing)}." if e.missing else ""
         where = "Watchlist kamu" if from_watchlist else "Daftar ini"
@@ -133,13 +147,15 @@ def main(argv: list[str] | None = None) -> int:
               "Ada saham yang baru tercatat? Coba tanpa saham itu.")
         return 1
     except Exception as e:     # database not running, .env missing, ...
-        if _is_database_problem(e):
+        if why := lists.database_problem(e):
+            print(why)
+        elif _is_database_problem(e):
             print("Database harga belum aktif (PostgreSQL mati atau belum diatur). Coba lagi nanti.")
         else:
             print(f"Gagal menghitung portofolio ({type(e).__name__}). Coba lagi nanti.")
         print(f"portfolio error: {e}", file=sys.stderr)
         return 1
-    print(render(report, from_watchlist=from_watchlist))
+    print(render(report, from_watchlist=from_watchlist, list_name=list_name))
     return 0
 
 
